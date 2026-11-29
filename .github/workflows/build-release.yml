@@ -1,0 +1,141 @@
+name: Build & Release VSIX
+
+# 推 v* tag 触发：v2.1.317 → 二进制版本 2.1.317，VSIX 版本同步为 2.1.317。
+# 每个平台单独打一个 VSIX（单个 claude SEA 二进制约 298MB，8 个塞一起会到 2.4GB）。
+# 二进制经 npm 官方包 @anthropic-ai/claude-code-<platform>@<version> 获取，
+# 落盘到 resources/native-binaries/<platform>/，供 src/bridge/claudeBinary.ts 运行时定位。
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build ${{ matrix.platform }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - darwin-arm64
+          - darwin-x64
+          - linux-arm64
+          - linux-x64
+          - linux-arm64-musl
+          - linux-x64-musl
+          - win32-arm64
+          - win32-x64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: restored/package-lock.json
+
+      - name: Resolve version from tag
+        id: version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Tag: $GITHUB_REF_NAME → version: $VERSION"
+
+      - name: Sync package.json version to tag
+        working-directory: restored
+        run: npm version "${{ steps.version.outputs.value }}" --no-git-tag-version --allow-same-version
+
+      - name: Install dependencies
+        working-directory: restored
+        run: npm ci
+
+      - name: Fetch Claude native binary (${{ matrix.platform }})
+        working-directory: restored
+        run: node scripts/fetch-binary.mjs --version "${{ steps.version.outputs.value }}" --platform "${{ matrix.platform }}"
+
+      - name: Build bundles
+        working-directory: restored
+        run: |
+          npm run build:webview
+          cp webview/index.original.css webview/index.css
+          npm run compile
+
+      - name: Unblock native binary in VSIX
+        working-directory: restored
+        run: |
+          # .vscodeignore 默认排除 resources/native-binary*。只在末尾追加当前平台的
+          # 精确放行规则（ignore 语义：后写覆盖先写），绝不整体删除排除行——
+          # 否则会把仓库里可能存在的其他平台/旧版本二进制一起打进包。
+          case "${{ matrix.platform }}" in
+            win32-*) BIN="claude.exe" ;;
+            *)       BIN="claude" ;;
+          esac
+          printf '\n# CI: allow current platform binary only\n!resources/native-binaries/%s/%s\n' \
+            "${{ matrix.platform }}" "$BIN" >> .vscodeignore
+          echo "--- effective .vscodeignore (tail) ---"
+          tail -6 .vscodeignore
+
+      - name: Install vsce
+        run: npm install -g @vscode/vsce
+
+      - name: Package VSIX
+        working-directory: restored
+        run: |
+          VSIX="gode-code-${{ matrix.platform }}-${{ steps.version.outputs.value }}.vsix"
+          vsce package --no-dependencies --out "$VSIX"
+          echo "VSIX=$VSIX" >> "$GITHUB_ENV"
+
+      - name: Verify binary inside VSIX
+        working-directory: restored
+        run: |
+          echo "--- native binaries in VSIX ---"
+          unzip -l "$VSIX" | grep 'resources/native-binaries/' || {
+            echo "::error::VSIX 未包含原生二进制，打包白名单仍把 resources/native-binaries 排除了"
+            exit 1
+          }
+
+      # artifact 只做中转，retention 压到最短以免吃满免费额度；正式产物在 Release。
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gode-code-${{ matrix.platform }}
+          path: restored/gode-code-${{ matrix.platform }}-${{ steps.version.outputs.value }}.vsix
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: create release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all VSIX artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List artifacts
+        run: ls -lh artifacts/
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME exists — uploading assets (clobber)."
+            gh release upload "$GITHUB_REF_NAME" artifacts/*.vsix \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes \
+              artifacts/*.vsix
+          fi
