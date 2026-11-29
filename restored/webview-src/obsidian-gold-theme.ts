@@ -34,6 +34,10 @@ import {
   TOOL_CARD_ENHANCE_CSS,
   installToolCardEnhancements,
 } from "./toolCardEnhance";
+import {
+  SESSION_DRAG_FIX_CSS,
+  installSessionDragFix,
+} from "./sessionDragFix";
 
 const THEME_OVERRIDES_CSS = `
 /* ═══ 滚动羽化遮罩的 @property 注册(功能所需,非配色) ═══ */
@@ -1216,9 +1220,10 @@ export function installObsidianGoldTheme(doc: Document = document): void {
     style.id = id;
     // 工具卡增强 CSS(toolCardEnhance)与主题同层注入;JS 侧委托交互另装
     style.textContent =
-      `${THEME_OVERRIDES_CSS}\n${OBSIDIAN_GOLD_ENHANCEMENTS_CSS}\n${TOOL_CARD_ENHANCE_CSS}`;
+      `${THEME_OVERRIDES_CSS}\n${OBSIDIAN_GOLD_ENHANCEMENTS_CSS}\n${TOOL_CARD_ENHANCE_CSS}\n${SESSION_DRAG_FIX_CSS}`;
     doc.head.appendChild(style);
     installToolCardEnhancements(doc);
+    installSessionDragFix(doc);
   } catch {
     /* 非 DOM 或只读环境静默 */
   }

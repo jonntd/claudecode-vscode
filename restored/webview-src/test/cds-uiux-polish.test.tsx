@@ -11,6 +11,7 @@ import {
   installObsidianGoldTheme,
 } from "../obsidian-gold-theme";
 import { enhanceToolCards } from "../toolCardEnhance";
+import { installSessionDragFix } from "../sessionDragFix";
 import { ComposerStatsRow } from "../components/composerStats/ComposerStatsRow";
 import { ComposerContextMeter } from "../components/composerStats/ComposerContextMeter";
 import { ComposerEnhanceButton } from "../components/composerStats/ComposerEnhanceButton";
@@ -1006,10 +1007,10 @@ test("部署完整性:所有 IDE 扩展目录的 webview 产物必须与仓库�
 //   ④ 一律默认折叠;唯一例外:正文含真实表单控件(文本框必须可见才能键入);
 //   ⑤ 必须注入 .cds-tool-status 状态点,三态颜色齐全(第二十一轮回归:
 //      不许再改回文字形态);
-//   ⑥ 前后重复的点:官方时间线行 ::before 圆点(dotSuccess/dotFailure/
-//      dotProgress,与本点语义重复)必须在含工具卡的行隐藏 —— 移除前面的点、
-//      只保留后面的点,以后面点(data-cds-status)为最终状态;轨道竖线(:after)
-//      不是点,必须保留;
+//   ⑥ 前面的点全列移除(二次修订):官方时间线行 ::before 圆点
+//      (dotSuccess/dotFailure/dotProgress,与本点语义重复)**全列隐藏** ——
+//      首版只藏工具卡行,思考行/纯文本行前点仍在,用户截图指认后改全列;
+//      状态只看后面的点(data-cds-status);轨道竖线(:after)必须保留;
 //   ⑦ header 里的文件链接/按钮点击不触发折叠;
 //   ⑧ 状态判定随 busy 启发式准确切换。
 test("工具卡增强:默认全折叠、状态点与忙碌启发式", async () => {
@@ -1191,18 +1192,280 @@ test("工具卡增强 CSS:折叠规则、状态点三态、图标类别色、无
     );
     // ⑥ summary 必须是点击目标(cursor)
     assert.match(css, /\.toolSummary_ZUQaOA[^{]*{[^}]*cursor:\s*pointer/s, "summary 应有 pointer 光标");
-    // ⑦ 前后重复的点(第二十一轮用户指令):官方时间线行 ::before 圆点在
-    //    含工具卡的行必须隐藏 —— 移除前面的点,只保留后面的点(卡内状态点),
-    //    以后面点为最终状态;轨道竖线(:after)不是点,不得被隐藏。
+    // ⑦ 前面的点(第二十一轮二次修订,用户指令「为什么前面还有点显示啊」):
+    //    官方时间线行 ::before 圆点**全列隐藏**(首次只藏工具卡行,思考行/
+    //    纯文本行前点仍在,用户要求彻底去掉) —— 状态只看卡内状态点;
+    //    轨道竖线(:after)不是点,不得被隐藏。
     assert.match(
       css,
-      /\.timelineMessage_07S1Yg:has\(\.root_ZUQaOA\):before\s*\{[^}]*visibility:\s*hidden/,
-      "工具卡所在时间线行的官方前点必须隐藏(移除前面的点,只保留后面的点)",
+      /\.timelineMessage_07S1Yg:before\s*\{[^}]*visibility:\s*hidden/,
+      "官方时间线行前点必须全列隐藏(不能只藏工具卡行,思考行/文本行的点也要去)",
     );
     assert.doesNotMatch(
       css,
-      /\.timelineMessage_07S1Yg:has\(\.root_ZUQaOA\):after\s*\{[^}]*(visibility|display)/,
+      /\.timelineMessage_07S1Yg:has\(\.root_ZUQaOA\):before/,
+      "旧版 :has 限定规则不得残留 —— 必须全列生效,不能只藏工具卡行",
+    );
+    assert.doesNotMatch(
+      css,
+      /\.timelineMessage_07S1Yg[^{]*:after\s*\{[^}]*(visibility|display)/,
       "轨道竖线(:after)不是点,必须保留",
     );
+  });
+});
+
+// ═══ 第二十二轮:会话列表拖拽禁用(2026-11-30)═══
+//
+// 用户报告:「把拖拽关了,感觉点击经常失效」。官方会话项是
+// `<button class="sessionItem_OOQiHg" draggable={...}>`(LFn @307902):
+// draggable=true 时按下鼠标稍有移动即启动 HTML5 拖拽 —— dragstart 之后
+// click 不再派发,点击因此"经常失效"。会话拖拽排序使用频率远低于点击
+// 切换会话,按用户指令整体禁用。
+//
+// 不变量(sessionDragFix.ts 三层防线):
+//   ① CSS:-webkit-user-drag:none(Blink 层禁拖);
+//   ② dragstart capture 委托:target 在会话项内 → preventDefault(事件层
+//      禁拖,React 重渲染不失效);
+//   ③ 现有节点 draggable 置 false(属性层兜底)。
+//   只拦会话项,不碰其余拖拽;幂等安装。
+test("会话列表拖拽禁用:dragstart 被阻断、其余拖拽不受影响", async () => {
+  await withDom(({ doc }) => {
+    doc.body.innerHTML = `
+      <button class="sessionItem_OOQiHg active_OOQiHg" id="s1" draggable="true">会话一</button>
+      <button class="sessionItem_OOQiHg" id="s2" draggable="true">会话二</button>
+      <img id="other" src="x.png" draggable="true" />`;
+
+    const first = installSessionDragFix(doc);
+    assert.equal(first, true, "首次安装应返回 true");
+    const second = installSessionDragFix(doc);
+    assert.equal(second, false, "重复安装必须幂等(不重复挂监听)");
+
+    // ① 属性层兜底:现有会话项 draggable 置 false
+    assert.equal(doc.getElementById("s1")!.getAttribute("draggable"), "false", "会话项 draggable 应被置 false");
+    assert.equal(doc.getElementById("s2")!.getAttribute("draggable"), "false");
+
+    // ② 事件层:会话项(含子节点)上的 dragstart 被 preventDefault
+    const dispatch = (el: Element) => {
+      const ev = new (doc.defaultView as unknown as typeof window).Event("dragstart", {
+        bubbles: true,
+        cancelable: true,
+      });
+      el.dispatchEvent(ev);
+      return ev;
+    };
+    assert.equal(
+      dispatch(doc.getElementById("s1")!).defaultPrevented,
+      true,
+      "会话项自身的 dragstart 必须被阻断",
+    );
+    // 子节点(状态点/时间)冒泡上来的也要拦
+    doc.getElementById("s2")!.insertAdjacentHTML("beforeend", `<span class="sessionTime_OOQiHg">2h</span>`);
+    assert.equal(
+      dispatch(doc.querySelector(".sessionTime_OOQiHg")!).defaultPrevented,
+      true,
+      "会话项子节点的 dragstart(冒泡)也必须被阻断",
+    );
+    // 其余元素的拖拽不受影响
+    assert.equal(
+      dispatch(doc.getElementById("other")!).defaultPrevented,
+      false,
+      "非会话项的 dragstart 不得被拦(编辑器/输入框拖拽照常)",
+    );
+
+    // ③ React 重渲染把 draggable 写回 true:委托层依然拦截
+    doc.getElementById("s1")!.setAttribute("draggable", "true");
+    assert.equal(
+      dispatch(doc.getElementById("s1")!).defaultPrevented,
+      true,
+      "React 写回 draggable=true 后,dragstart 仍须被委托层拦截",
+    );
+  });
+});
+
+test("会话列表拖拽禁用 CSS:user-drag none 且随主题注入", async () => {
+  await withDom(({ doc }) => {
+    installObsidianGoldTheme(doc);
+    const el = doc.querySelector("#claude-obsidian-gold-theme") as HTMLElement;
+    const css = el.textContent || "";
+    assert.match(
+      css,
+      /\.sessionItem_OOQiHg\s*\{[^}]*-webkit-user-drag:\s*none/,
+      "主题注入的 CSS 必须对会话项声明 -webkit-user-drag:none",
+    );
+  });
+});
+
+// ═══ 第二十二轮补:draggable 全仓审计契约(2026-11-30)═══
+//
+// 用户问:「其他模块有没有也开 draggable 的,一起查」。对真实产物
+// webview/index.js 全量清点,允许存在的形态(白名单):
+//   ① 会话行 draggable: groupingActive && … —— 上轮已由 sessionDragFix
+//     运行时三层禁用(CSS user-drag:none + dragstart 委托拦截 + 属性 false);
+//   ② actionbar 项 draggable: _options?.draggable —— 可选透传,全仓无调用方
+//     传真值,惰性;
+//   ③ 渲染链接 draggable="false" —— 官方显式关闭;
+//   ④ select 下拉容器 setAttribute("draggable","true") —— 官方自注册
+//     DRAG_START 处理器立即 stop,自中和,且是容器不是可点行;
+//   ⑤ 属性白名单 draggable: "draggable" —— React 属性表,非用法。
+// 字面 draggable:!0 / draggable:true / draggable:"true"(对象字面量直接开拖)
+// 一个都不许有;出现任何非白名单形态 = 引擎升级带回新拖拽点,必须人工审。
+test("draggable 全仓审计:真实产物中的开启点全部在白名单内", () => {
+  const bundle = readRepoSource("webview/index.js");
+
+  // ① 字面开启(对象字面量直接 draggable: true)零容忍
+  assert.equal(
+    /draggable:\s*!?0\b|draggable:\s*true\b|draggable:\s*"true"/.test(bundle),
+    false,
+    "bundle 中不得出现字面 draggable:true —— 出现即有新的拖拽点,必须审查是否吞点击",
+  );
+
+  // ② setAttribute 开拖只许 select 下拉容器一处(官方自中和)
+  const setAttrTrue = bundle.match(/setAttribute\("draggable",\s*"true"\)/g) ?? [];
+  assert.ok(
+    setAttrTrue.length <= 1,
+    `setAttribute("draggable","true") 出现 ${setAttrTrue.length} 处(允许 ≤1:monaco select 下拉,官方自注册 dragstart stop)`,
+  );
+
+  // ③ 变量形态逐个对白名单
+  const propForms = [...bundle.matchAll(/draggable:\s*([^,;)}]{1,40})/g)].map(
+    (m) => m[1].trim(),
+  );
+  const whitelist = [
+    (s: string) => s.startsWith("groupingActive"), // 会话行(sessionDragFix 已禁用)
+    (s: string) => s.startsWith("_options?.draggable"), // actionbar 可选透传(全仓无人传真值)
+    (s: string) => s === '"draggable"', // React 属性白名单表
+  ];
+  const offenders = propForms.filter((s) => !whitelist.some((ok) => ok(s)));
+  assert.deepEqual(
+    offenders,
+    [],
+    `bundle 出现白名单外的 draggable 形态:${offenders.join(" | ")} —— 审查是否吞点击`,
+  );
+
+  // ④ 我们的运行时禁用层必须在场(sessionDragFix 三层)
+  assert.match(
+    bundle,
+    /-webkit-user-drag:\s*none/,
+    "sessionDragFix 的 CSS 层(user-drag none)必须在 bundle 中",
+  );
+  assert.ok(
+    bundle.includes('".sessionItem_OOQiHg"') && bundle.includes("dragstart"),
+    "sessionDragFix 的 dragstart 委托拦截必须在 bundle 中",
+  );
+});
+
+// ═══ 第二十二轮三次加固:会话行点击救援(2026-11-30)═══
+//
+// 用户报告:「经常点击之后橘色那个切换不到点击的」。除拖拽吞 click 外,
+// 流式 UI 里 React 重渲染可能在 mousedown 与 mouseup 之间替换行节点 ——
+// 两端不在同一节点,浏览器不派发 click,激活不发生。
+// sessionDragFix 的点击救援:pointerdown 记录行与坐标,pointerup 后一拍
+// 检查 —— 同行落点、位移 <12px、真实 click 未到 → row.click() 补发。
+//
+// 不变量:
+//   ① 事件序列中断(pointerdown+pointerup 无 click)→ 补发恰好一次;
+//   ② 真实 click 正常到达 → 不补发(不双发);
+//   ③ 位移 ≥12px(拖拽意图)→ 不补发;
+//   ④ 落点不在会话行 → 不补发;
+//   ⑤ 右键不补发。
+test("会话行点击救援:click 缺失时补发、正常时不双发", async () => {
+  await withDom(async ({ doc }) => {
+    const install = installSessionDragFix(doc);
+    assert.ok(install, "救援随 dragfix 一起安装");
+    const tick = () => new Promise((r) => setTimeout(r, 10));
+
+    const mk = (id: string) => `
+      <button class="sessionItem_OOQiHg" id="${id}" draggable="true">会话 ${id}</button>`;
+
+    // ① 事件序列中断 → 补发恰好一次
+    doc.body.innerHTML = mk("r1") + mk("r2");
+    const r1 = doc.getElementById("r1")!;
+    let clicks = 0;
+    r1.addEventListener("click", () => clicks++);
+    const press = new (doc.defaultView as unknown as typeof window).MouseEvent("pointerdown", {
+      bubbles: true, cancelable: true, button: 0, clientX: 10, clientY: 10,
+    });
+    r1.dispatchEvent(press);
+    // 模拟 React 在 mousedown/mouseup 之间替换节点:先移除再插回同 id 新节点
+    r1.remove();
+    doc.body.insertAdjacentHTML("afterbegin", mk("r1"));
+    const r1b = doc.getElementById("r1")!;
+    r1b.addEventListener("click", () => clicks++);
+    r1b.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerup", {
+        bubbles: true, cancelable: true, button: 0, clientX: 12, clientY: 11
+      }),
+    );
+    await tick();
+    assert.equal(clicks, 1, `click 缺失时应恰好补发一次,实际 ${clicks}`);
+
+    // ② 真实 click 正常到达 → 不补发(总数仍 1)
+    const r2 = doc.getElementById("r2")!;
+    let clicks2 = 0;
+    r2.addEventListener("click", () => clicks2++);
+    r2.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerdown", {
+        bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 5,
+      }),
+    );
+    r2.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerup", {
+        bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 5
+      }),
+    );
+    r2.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("click", { bubbles: true }),
+    );
+    await tick();
+    assert.equal(clicks2, 1, `真实 click 正常时不得双发,实际 ${clicks2}`);
+
+    // ③ 位移 ≥12px(拖拽意图)→ 不补发
+    doc.body.insertAdjacentHTML("beforeend", mk("r3"));
+    const r3 = doc.getElementById("r3")!;
+    let clicks3 = 0;
+    r3.addEventListener("click", () => clicks3++);
+    r3.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerdown", {
+        bubbles: true, cancelable: true, button: 0, clientX: 0, clientY: 0,
+      }),
+    );
+    r3.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerup", {
+        bubbles: true, cancelable: true, button: 0, clientX: 40, clientY: 0
+      }),
+    );
+    await tick();
+    assert.equal(clicks3, 0, "位移 ≥12px 是拖拽意图,不得补发");
+
+    // ④ 落点不在会话行 → 不补发;右键 → 不补发
+    doc.body.insertAdjacentHTML("beforeend", '<img id="img4" src="x.png" />');
+    const img = doc.getElementById("img4")!;
+    let clicksR1 = 0;
+    doc.getElementById("r1")!.addEventListener("click", () => clicksR1++);
+    img.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerdown", {
+        bubbles: true, cancelable: true, button: 0, clientX: 1, clientY: 1,
+      }),
+    );
+    img.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerup", {
+        bubbles: true, cancelable: true, button: 0, clientX: 1, clientY: 1
+      }),
+    );
+    await tick();
+    assert.equal(clicksR1, 0, "落点不在会话行不得补发");
+    const r1c = doc.getElementById("r1")!;
+    r1c.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerdown", {
+        bubbles: true, cancelable: true, button: 2, clientX: 1, clientY: 1,
+      }),
+    );
+    r1c.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerup", {
+        bubbles: true, cancelable: true, button: 2, clientX: 1, clientY: 1
+      }),
+    );
+    await tick();
+    assert.equal(clicksR1, 0, "右键不得补发");
   });
 });

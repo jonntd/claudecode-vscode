@@ -112,14 +112,13 @@ svg.cds-tool-icon-svg {
   50% { opacity: 0.35; }
 }
 
-/* ═══ 前后重复的点(第二十一轮,用户指令「移除前面的点,只保留后面的点」) ═══
-   官方时间线行的 ::before 圆点(dotSuccess 绿 / dotFailure 红 / dotProgress
-   闪烁)与卡内注入的状态点语义完全重复。工具卡所在行(.timelineMessage 内含
-   .root_ZUQaOA)隐藏官方前点,只留我们的状态点 —— 它的 data-cds-status
-   (busy 启发式判定)即最终状态。轨道竖线(:after)不是点,保留。
-   用 visibility(与官方 marksUnpainted 同一约定)而非 display,不动布局。
-   :has() 官方 CSS 自身已在用(10664 行),Chromium webview 安全。 */
-.timelineMessage_07S1Yg:has(.root_ZUQaOA):before {
+/* ═══ 前面的点(第二十一轮二次修订,用户指令「为什么前面还有点显示啊」) ═══
+   官方时间线行 .timelineMessage_07S1Yg 的 ::before 圆点(灰/dotSuccess 绿/
+   dotFailure 红/dotProgress 闪烁)**整列移除** —— 首次只藏含工具卡的行,
+   用户截图指认思考行/纯文本回复行的前点仍在:凡重复必去,索性全列去掉,
+   状态只看卡内注入的状态点。轨道竖线(:after)不是点,保留。
+   visibility(与官方 marksUnpainted 同一约定)不动布局。 */
+.timelineMessage_07S1Yg:before {
   visibility: hidden;
 }
 
