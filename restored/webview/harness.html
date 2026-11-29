@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>REA UI parity harness</title>
+<style id="vsvars">
+:root {
+  --vscode-actionBar-toggledBackground: #cccccc;
+  --vscode-badge-background: #4d4d4d;
+  --vscode-badge-foreground: #ffffff;
+  --vscode-banner-background: #252526;
+  --vscode-banner-foreground: #cccccc;
+  --vscode-banner-iconForeground: #3794ff;
+  --vscode-button-background: #0e639c;
+  --vscode-button-border: #454545;
+  --vscode-button-foreground: #ffffff;
+  --vscode-button-hoverBackground: #1177bb;
+  --vscode-button-secondaryBackground: #3a3d41;
+  --vscode-button-secondaryForeground: #ffffff;
+  --vscode-button-secondaryHoverBackground: #45494e;
+  --vscode-button-separator: #cccccc;
+  --vscode-charts-blue: #3794ff;
+  --vscode-charts-foreground: #cccccc;
+  --vscode-charts-green: #89d185;
+  --vscode-charts-orange: #d18616;
+  --vscode-charts-purple: #b180d7;
+  --vscode-charts-red: #f14c4c;
+  --vscode-charts-yellow: #cccccc;
+  --vscode-chat-font-family: #cccccc;
+  --vscode-chat-font-size: #cccccc;
+  --vscode-chat-slashCommandBackground: #cccccc;
+  --vscode-chat-slashCommandForeground: #cccccc;
+  --vscode-contrastActiveBorder: #cccccc;
+  --vscode-contrastBorder: #cccccc;
+  --vscode-descriptionForeground: #cccccc99;
+  --vscode-diffEditor-border: #454545;
+  --vscode-diffEditor-diagonalFill: #cccccc;
+  --vscode-diffEditor-insertedLineBackground: #cccccc;
+  --vscode-diffEditor-insertedTextBackground: #28814e66;
+  --vscode-diffEditor-insertedTextBorder: #cccccc;
+  --vscode-diffEditor-move-border: #454545;
+  --vscode-diffEditor-moveActive-border: #454545;
+  --vscode-diffEditor-removedLineBackground: #cccccc;
+  --vscode-diffEditor-removedTextBackground: #6f131366;
+  --vscode-diffEditor-removedTextBorder: #cccccc;
+  --vscode-diffEditor-unchangedCodeBackground: #cccccc;
+  --vscode-diffEditor-unchangedRegionBackground: #cccccc;
+  --vscode-diffEditor-unchangedRegionForeground: #cccccc;
+  --vscode-diffEditor-unchangedRegionShadow: #cccccc;
+  --vscode-diffEditorGutter-insertedLineBackground: #cccccc;
+  --vscode-diffEditorGutter-removedLineBackground: #cccccc;
+  --vscode-disabledForeground: #cccccc;
+  --vscode-editor-background: #1e1e1e;
+  --vscode-editor-findMatchBackground: #cccccc;
+  --vscode-editor-findMatchBorder: #cccccc;
+  --vscode-editor-findMatchHighlightBackground: #ea5c0055;
+  --vscode-editor-findRangeHighlightBackground: #cccccc;
+  --vscode-editor-foldBackground: #cccccc;
+  --vscode-editor-foldPlaceholderForeground: #cccccc;
+  --vscode-editor-font-family: #cccccc;
+  --vscode-editor-font-size: #cccccc;
+  --vscode-editor-foreground: #d4d4d4;
+  --vscode-editor-hoverHighlightBackground: #cccccc;
+  --vscode-editor-inactiveSelectionBackground: #cccccc;
+  --vscode-editor-lineHighlightBackground: #cccccc;
+  --vscode-editor-linkedEditingBackground: #cccccc;
+  --vscode-editor-placeholder-foreground: #cccccc;
+  --vscode-editor-rangeHighlightBackground: #cccccc;
+  --vscode-editor-rangeHighlightBorder: #cccccc;
+  --vscode-editor-selectionBackground: #cccccc;
+  --vscode-editor-selectionHighlightBackground: #cccccc;
+  --vscode-editor-selectionHighlightBorder: #cccccc;
+  --vscode-editor-snippetFinalTabstopHighlightBackground: #cccccc;
+  --vscode-editor-snippetFinalTabstopHighlightBorder: #cccccc;
+  --vscode-editor-snippetTabstopHighlightBackground: #cccccc;
+  --vscode-editor-snippetTabstopHighlightBorder: #cccccc;
+  --vscode-editor-symbolHighlightBackground: #cccccc;
+  --vscode-editor-symbolHighlightBorder: #cccccc;
+  --vscode-editor-wordHighlightBackground: #cccccc;
+  --vscode-editor-wordHighlightBorder: #cccccc;
+  --vscode-editor-wordHighlightStrongBackground: #cccccc;
+  --vscode-editor-wordHighlightStrongBorder: #cccccc;
+  --vscode-editor-wordHighlightTextBackground: #cccccc;
+  --vscode-editor-wordHighlightTextBorder: #cccccc;
+  --vscode-editorActionList-background: #252526;
+  --vscode-editorActionList-focusBackground: #cccccc;
+  --vscode-editorActionList-focusForeground: #cccccc;
+  --vscode-editorActionList-foreground: #cccccc;
+  --vscode-editorBracketMatch-background: #252526;
+  --vscode-editorBracketMatch-border: #454545;
+  --vscode-editorCodeLens-fontFamily: #cccccc;
+  --vscode-editorCodeLens-fontFamilyDefault: #cccccc;
+  --vscode-editorCodeLens-fontFeatureSettings: #cccccc;
+  --vscode-editorCodeLens-fontSize: #cccccc;
+  --vscode-editorCodeLens-foreground: #cccccc;
+  --vscode-editorCodeLens-lineHeight: #cccccc;
+  --vscode-editorCursor-foreground: #cccccc;
+  --vscode-editorError-background: #252526;
+  --vscode-editorError-border: #454545;
+  --vscode-editorGhostText-background: #252526;
+  --vscode-editorGhostText-border: #454545;
+  --vscode-editorGhostText-foreground: #cccccc;
+  --vscode-editorGutter-background: #1e1e1e;
+  --vscode-editorGutter-commentRangeForeground: #cccccc;
+  --vscode-editorGutter-foldingControlForeground: #cccccc;
+  --vscode-editorHint-border: #454545;
+  --vscode-editorHoverWidget-background: #252526;
+  --vscode-editorHoverWidget-border: #454545;
+  --vscode-editorHoverWidget-foreground: #cccccc;
+  --vscode-editorHoverWidget-highlightForeground: #cccccc;
+  --vscode-editorHoverWidget-statusBarBackground: #cccccc;
+  --vscode-editorInfo-background: #252526;
+  --vscode-editorInfo-border: #454545;
+  --vscode-editorLightBulb-foreground: #cccccc;
+  --vscode-editorLightBulbAi-foreground: #cccccc;
+  --vscode-editorLightBulbAutoFix-foreground: #cccccc;
+  --vscode-editorLineNumber-activeForeground: #cccccc;
+  --vscode-editorLineNumber-foreground: #858585;
+  --vscode-editorLink-activeForeground: #cccccc;
+  --vscode-editorMarkerNavigationInfo-headerBackground: #cccccc;
+  --vscode-editorRuler-foreground: #cccccc;
+  --vscode-editorStickyScroll-background: #252526;
+  --vscode-editorStickyScroll-border: #454545;
+  --vscode-editorStickyScroll-foldingOpacityTransition: #cccccc;
+  --vscode-editorStickyScroll-scrollableWidth: #cccccc;
+  --vscode-editorStickyScroll-shadow: #cccccc;
+  --vscode-editorStickyScrollHover-background: #252526;
+  --vscode-editorSuggestWidget-background: #252526;
+  --vscode-editorSuggestWidget-border: #454545;
+  --vscode-editorSuggestWidget-focusHighlightForeground: #cccccc;
+  --vscode-editorSuggestWidget-foreground: #cccccc;
+  --vscode-editorSuggestWidget-highlightForeground: #cccccc;
+  --vscode-editorSuggestWidget-selectedForeground: #cccccc;
+  --vscode-editorSuggestWidget-selectedIconForeground: #cccccc;
+  --vscode-editorSuggestWidgetStatus-foreground: #cccccc;
+  --vscode-editorUnicodeHighlight-background: #252526;
+  --vscode-editorUnicodeHighlight-border: #454545;
+  --vscode-editorUnnecessaryCode-border: #454545;
+  --vscode-editorWarning-background: #252526;
+  --vscode-editorWarning-border: #454545;
+  --vscode-editorWhitespace-foreground: #cccccc;
+  --vscode-editorWidget-background: #252526;
+  --vscode-editorWidget-border: #454545;
+  --vscode-editorWidget-foreground: #cccccc;
+  --vscode-editorWidget-resizeBorder: #cccccc;
+  --vscode-errorForeground: #f48771;
+  --vscode-focusBorder: #007fd4;
+  --vscode-foreground: #cccccc;
+  --vscode-gitDecoration-addedResourceForeground: #cccccc;
+  --vscode-gitDecoration-deletedResourceForeground: #cccccc;
+  --vscode-hover-maxWidth: #cccccc;
+  --vscode-hover-sourceWhiteSpace: #cccccc;
+  --vscode-hover-whiteSpace: #cccccc;
+  --vscode-icon-foreground: #c5c5c5;
+  --vscode-icon-x-content: #cccccc;
+  --vscode-icon-x-font-family: #cccccc;
+  --vscode-inlineChatInput-border: #3c3c3c;
+  --vscode-input-background: #3c3c3c;
+  --vscode-input-border: #3c3c3c;
+  --vscode-input-foreground: #cccccc;
+  --vscode-input-placeholderForeground: #a19f9d;
+  --vscode-inputOption-activeBorder: #007fd4;
+  --vscode-inputOption-hoverBackground: #cccccc;
+  --vscode-inputValidation-infoBorder: #cccccc;
+  --vscode-keybindingLabel-background: #252526;
+  --vscode-keybindingLabel-border: #454545;
+  --vscode-keybindingLabel-bottomBorder: #cccccc;
+  --vscode-keybindingLabel-foreground: #cccccc;
+  --vscode-list-activeSelectionBackground: #042f6e;
+  --vscode-list-activeSelectionForeground: #ffffff;
+  --vscode-list-dropBackground: #cccccc;
+  --vscode-list-focusHighlightForeground: #cccccc;
+  --vscode-list-highlightForeground: #cccccc;
+  --vscode-list-hoverBackground: #2a2d2e;
+  --vscode-menu-background: #252526;
+  --vscode-menu-border: #454545;
+  --vscode-menu-foreground: #cccccc;
+  --vscode-menu-selectionBackground: #cccccc;
+  --vscode-menu-selectionBorder: #cccccc;
+  --vscode-menu-selectionForeground: #cccccc;
+  --vscode-minimapSlider-activeBackground: #cccccc;
+  --vscode-minimapSlider-background: #252526;
+  --vscode-minimapSlider-hoverBackground: #cccccc;
+  --vscode-multiDiffEditor-background: #252526;
+  --vscode-multiDiffEditor-border: #454545;
+  --vscode-multiDiffEditor-headerBackground: #cccccc;
+  --vscode-notifications-background: #252526;
+  --vscode-panel-border: #2b2b2b;
+  --vscode-parameterHintsWidget-editorFontFamily: #cccccc;
+  --vscode-parameterHintsWidget-editorFontFamilyDefault: #cccccc;
+  --vscode-peekViewEditor-background: #252526;
+  --vscode-peekViewEditor-matchHighlightBackground: #cccccc;
+  --vscode-peekViewEditor-matchHighlightBorder: #cccccc;
+  --vscode-peekViewEditorGutter-background: #252526;
+  --vscode-peekViewEditorStickyScroll-background: #252526;
+  --vscode-peekViewResult-background: #252526;
+  --vscode-peekViewResult-fileForeground: #cccccc;
+  --vscode-peekViewResult-lineForeground: #cccccc;
+  --vscode-peekViewResult-matchHighlightBackground: #cccccc;
+  --vscode-peekViewResult-selectionBackground: #cccccc;
+  --vscode-peekViewResult-selectionForeground: #cccccc;
+  --vscode-problemsErrorIcon-foreground: #cccccc;
+  --vscode-problemsInfoIcon-foreground: #cccccc;
+  --vscode-problemsWarningIcon-foreground: #cccccc;
+  --vscode-progressBar-background: #252526;
+  --vscode-sash-hover-size: #cccccc;
+  --vscode-sash-hoverBorder: #cccccc;
+  --vscode-sash-size: #cccccc;
+  --vscode-scrollbar-shadow: #cccccc;
+  --vscode-scrollbarSlider-activeBackground: #cccccc;
+  --vscode-scrollbarSlider-background: #252526;
+  --vscode-scrollbarSlider-hoverBackground: #cccccc;
+  --vscode-sideBar-background: #252526;
+  --vscode-sideBarActivityBarTop-border: #2b2b2b;
+  --vscode-sideBarSectionHeader-border: #454545;
+  --vscode-symbolIcon-arrayForeground: #cccccc;
+  --vscode-symbolIcon-booleanForeground: #cccccc;
+  --vscode-symbolIcon-classForeground: #cccccc;
+  --vscode-symbolIcon-colorForeground: #cccccc;
+  --vscode-symbolIcon-constantForeground: #cccccc;
+  --vscode-symbolIcon-constructorForeground: #cccccc;
+  --vscode-symbolIcon-enumeratorForeground: #cccccc;
+  --vscode-symbolIcon-enumeratorMemberForeground: #cccccc;
+  --vscode-symbolIcon-eventForeground: #cccccc;
+  --vscode-symbolIcon-fieldForeground: #cccccc;
+  --vscode-symbolIcon-fileForeground: #cccccc;
+  --vscode-symbolIcon-folderForeground: #cccccc;
+  --vscode-symbolIcon-functionForeground: #cccccc;
+  --vscode-symbolIcon-interfaceForeground: #cccccc;
+  --vscode-symbolIcon-keyForeground: #cccccc;
+  --vscode-symbolIcon-keywordForeground: #cccccc;
+  --vscode-symbolIcon-methodForeground: #cccccc;
+  --vscode-symbolIcon-moduleForeground: #cccccc;
+  --vscode-symbolIcon-namespaceForeground: #cccccc;
+  --vscode-symbolIcon-nullForeground: #cccccc;
+  --vscode-symbolIcon-numberForeground: #cccccc;
+  --vscode-symbolIcon-objectForeground: #cccccc;
+  --vscode-symbolIcon-operatorForeground: #cccccc;
+  --vscode-symbolIcon-packageForeground: #cccccc;
+  --vscode-symbolIcon-propertyForeground: #cccccc;
+  --vscode-symbolIcon-referenceForeground: #cccccc;
+  --vscode-symbolIcon-snippetForeground: #cccccc;
+  --vscode-symbolIcon-stringForeground: #cccccc;
+  --vscode-symbolIcon-structForeground: #cccccc;
+  --vscode-symbolIcon-textForeground: #cccccc;
+  --vscode-symbolIcon-typeParameterForeground: #cccccc;
+  --vscode-symbolIcon-unitForeground: #cccccc;
+  --vscode-symbolIcon-variableForeground: #cccccc;
+  --vscode-terminal-ansiBlack: #cccccc;
+  --vscode-terminal-ansiBlue: #cccccc;
+  --vscode-terminal-ansiBrightBlack: #cccccc;
+  --vscode-terminal-ansiCyan: #cccccc;
+  --vscode-terminal-ansiGreen: #cccccc;
+  --vscode-terminal-ansiMagenta: #cccccc;
+  --vscode-terminal-ansiRed: #cccccc;
+  --vscode-terminal-ansiWhite: #cccccc;
+  --vscode-terminal-ansiYellow: #cccccc;
+  --vscode-textCodeBlock-background: #1e1e1e;
+  --vscode-textLink-activeForeground: #4daafc;
+  --vscode-textLink-foreground: #3794ff;
+  --vscode-textPreformat-background: #ffffff1a;
+  --vscode-textPreformat-foreground: #d4d4d4;
+  --vscode-toolbar-hoverBackground: #2a2d2e;
+  --vscode-widget-border: #454545;
+  --vscode-widget-shadow: #00000055;
+}
+  html, body { margin: 0; padding: 0; }
+  /* 仿真真实面板宽度（编辑器聊天面板） */
+  body { width: 480px; height: 720px; overflow: hidden; }
+</style>
+<style id="claude-font-configuration">
+  :root {
+    --vscode-editor-font-family: Menlo, monospace !important;
+    --vscode-editor-font-size: 12px !important;
+    --vscode-editor-font-weight: normal !important;
+    --vscode-chat-font-size: 13px;
+    --vscode-chat-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+  }
+</style>
+<link href="index.css" rel="stylesheet">
+</head>
+<body>
+<div id="root"></div>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const bundle = q.get("bundle") === "orig" ? "index.original.js" : "index.js";
+  const sidebar = q.get("mode") === "sidebar";
+  window.IS_SIDEBAR = sidebar;
+  window.IS_SESSION_LIST_ONLY = sidebar;
+  window.IS_FULL_EDITOR = false;
+  // seed=1: 确定性随机（随机提示语/位置类 UI 的可重复像素对照）
+  if (q.get("seed") === "1") {
+    let s = 42;
+    Math.random = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  }
+  // norun=1: 预置 first-run-bypassed（原版 VAt 路径——真机非首跑状态对照）
+  if (q.get("norun") === "1") {
+    try { localStorage.setItem("claude-vscode-first-run-bypassed", "true"); } catch {}
+  }
+
+  // 真实宿主消息 fixture（smoke-activate CAPTURE_FRAMES 捕获）
+  const cap = (await (await fetch("../webview-src/test/fixtures/real-host-capture.json")).json()).messages;
+  const initResp = JSON.parse(JSON.stringify(cap.find((m) => m.type === "response" && m.response?.type === "init_response")));
+  initResp.response.state.authStatus = { authenticated: true, authTokenSource: "apiKey", emailAddress: "test@example.com", authMethod: "apikey" };
+  const sessions = [
+    { id: "11111111-1111-1111-1111-111111111111", summary: "Fix the login flow", modifiedTime: Date.now() - 60000, isSidechain: false, agentSetting: null, tag: null },
+    { id: "22222222-2222-2222-2222-222222222222", summary: "Refactor db layer", modifiedTime: Date.now() - 3600000, isSidechain: false, agentSetting: null, tag: null },
+  ];
+  const push = (m) => window.dispatchEvent(new MessageEvent("message", { data: { type: "from-extension", message: m } }));
+  window.acquireVsCodeApi = () => ({
+    postMessage: (msg) => {
+      if (msg.type === "request") {
+        const t = msg.request?.type;
+        if (t === "init") setTimeout(() => push({ type: "response", requestId: msg.requestId, response: initResp.response }), 5);
+        else if (t === "list_sessions_request") setTimeout(() => push({ type: "response", requestId: msg.requestId, response: { type: "list_sessions_response", sessions } }), 10);
+        else setTimeout(() => push({ type: "response", requestId: msg.requestId, response: {} }), 5);
+      } else if (msg.type === "launch_claude") {
+        cap.filter((m) => m.type === "io_message").forEach((f, i) =>
+          setTimeout(() => push({ type: "io_message", channelId: msg.channelId, message: f.message, done: false }), 40 + i * 20));
+        // 引擎面状态推送(原版插件门控:available=false → 行立即渲染"free")
+        setTimeout(() => push({ type: "request", channelId: msg.channelId, requestId: "es-1", request: { type: "engine_surface_state", available: false } }), 100);
+        // replay=1: 真实形状对话回放(富 markdown + 工具往返)
+        if (q.get("replay") === "1") {
+          fetch("../webview/replay-conversation.json").then((r) => r.json()).then((j) => {
+            j.frames.forEach((f, i) =>
+              setTimeout(() => push({ type: "io_message", channelId: msg.channelId, message: f, done: false }), 120 + i * 60));
+          });
+        }
+      }
+    },
+    getState: () => ({}),
+    setState: () => {},
+  });
+  const s = document.createElement("script");
+  s.type = "module";
+  s.src = bundle;
+  document.body.appendChild(s);
+})();
+</script>
+</body>
+</html>

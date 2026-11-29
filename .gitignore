@@ -1,0 +1,37 @@
+node_modules/
+.DS_Store
+*.vsix
+*.test.cjs
+.test-bundle.cjs
+webview-src/test/entry.generated.ts
+webview-src/test/entry.debug.ts
+webview-src/test/entry.regress*.ts
+webview-src/.full-dbg.cjs
+restored/webview-src/test/entry.generated.ts
+restored/webview-src/test/entry.debug.ts
+restored/webview-src/test/entry.regress*.ts
+restored/webview-src/.full-dbg.cjs
+
+# IDE 运行时 lock 噪声(扩展激活写入,不入库)
+restored/ide/
+
+# 工作笔记(个人记忆,不入库)
+.workbuddy/
+
+# 临时调试产物
+restored/.tmp-*
+restored/webview-src/test/.tmp-*
+
+# 原版对照件(Anthropic 代码,不公开分发;本地保留供门禁使用)
+restored/webview/index.original.js
+restored/webview/index.original.css
+restored/webview/index.pretty.js
+
+# 构建产物(esbuild 可重建)
+restored/out/
+restored/webview/index.js
+
+# 原生 CLI 二进制(298MB,VSIX 打包已排除,运行时走 PATH 兜底)
+restored/resources/native-binary/
+restored/resources/native-binaries/
+.git-old-publish-backup/

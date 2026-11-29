@@ -1,0 +1,747 @@
+{
+	"name": "gode-code",
+	"displayName": "Gode Code",
+	"description": "Gode Code：黑曜金中文增强版 AI 编程工作台",
+	"version": "2.1.317",
+	"publisher": "gode-code",
+	"license": "MIT",
+	"engines": {
+		"vscode": "^1.94.0"
+	},
+	"categories": [
+		"AI",
+		"Chat"
+	],
+	"keywords": [
+		"claude",
+		"sonnet",
+		"ai",
+		"mcp",
+		"agent"
+	],
+	"activationEvents": [
+		"onStartupFinished",
+		"onWebviewPanel:claudeVSCodePanel"
+	],
+	"icon": "resources/gode-code-logo.png",
+	"main": "./out/extension.js",
+	"contributes": {
+		"configuration": {
+			"title": "Gode Code",
+			"properties": {
+				"claudeCode.environmentVariables": {
+					"type": "array",
+					"scope": "machine",
+					"items": {
+						"type": "object",
+						"properties": {
+							"name": {
+								"type": "string",
+								"description": "环境变量名称"
+							},
+							"value": {
+								"type": "string",
+								"description": "环境变量值"
+							}
+						},
+						"required": [
+							"name",
+							"value"
+						]
+					},
+					"default": [],
+					"description": "启动 Claude 时设置的环境变量。\n\n建议在 Claude 的 settings.json 中设置环境变量。\n参阅文档: https://code.claude.com/docs/en/settings"
+				},
+				"claudeCode.useTerminal": {
+					"type": "boolean",
+					"default": false,
+					"description": "在终端中启动 Claude，而不是使用原生 UI 面板。"
+				},
+				"claudeCode.allowDangerouslySkipPermissions": {
+					"type": "boolean",
+					"scope": "machine",
+					"description": "允许绕过权限模式。仅建议在无网络访问的隔离沙箱环境中使用。"
+				},
+				"claudeCode.claudeProcessWrapper": {
+					"type": "string",
+					"scope": "machine",
+					"description": "用于启动 Claude 进程的可执行文件路径包裹器。"
+				},
+				"claudeCode.respectGitIgnore": {
+					"type": "boolean",
+					"default": true,
+					"description": "执行文件搜索时遵循 .gitignore 文件。提示：禁用此项时仍可通过 .ignore 中的排除规则进行过滤。"
+				},
+				"claudeCode.initialPermissionMode": {
+					"type": "string",
+					"scope": "machine",
+					"enum": [
+						"default",
+						"manual",
+						"acceptEdits",
+						"plan",
+						"bypassPermissions"
+					],
+					"description": "新会话的初始权限模式。未设置时沿用 Gode Code CLI 默认设置。manual 是 default 的别名，在 UI 中显示为 Manual(手动)；设置任意一个即可始终以手动模式启动。",
+					"enumDescriptions": [
+						"默认模式 (手动审批操作)",
+						"手动模式 (与默认相同)",
+						"自动接受文件编辑修改",
+						"计划模式 (只读规划，不修改文件)",
+						"绕过权限模式 (直接执行所有工具，有安全风险)"
+					]
+				},
+				"claudeCode.disableLoginPrompt": {
+					"type": "boolean",
+					"default": false,
+					"description": "为 true 时，扩展内不再弹出登录/身份验证提示。用于外部已经处理好认证的场景。"
+				},
+				"claudeCode.autosave": {
+					"type": "boolean",
+					"default": true,
+					"description": "在 Claude 读取或写入文件之前自动保存当前已修改的文件。"
+				},
+				"claudeCode.focusView": {
+					"type": "boolean",
+					"default": false,
+					"scope": "application",
+					"description": "专注视图：在聊天中隐藏工具调用和其他进行中的活动，仅显示你的提示词和 AI 回复。折叠的活动仍可一键展开，且有实时指示器显示当前运行的工具。通常可在聊天输入框命令菜单、Gode Code: Toggle Focus view 命令或快捷键 ctrl+alt+f 切换。"
+				},
+				"claudeCode.useCtrlEnterToSend": {
+					"type": "boolean",
+					"default": false,
+					"description": "启用后，使用 Ctrl/Cmd+Enter 发送提示词，单独按 Enter 键为换行。"
+				},
+				"claudeCode.preferredLocation": {
+					"type": "string",
+					"enum": [
+						"sidebar",
+						"panel"
+					],
+					"enumDescriptions": [
+						"侧边栏 (右侧)",
+						"面板 (新编辑器标签页)"
+					],
+					"default": "panel",
+					"description": "Claude 默认打开的位置。当你在新位置打开 Claude 时，此设置会自动更新。"
+				},
+				"claudeCode.lockEditorGroups": {
+					"type": "boolean",
+					"default": true,
+					"description": "锁定 Claude 为其标签页启动的编辑器组，这样在 Claude 标签页处于焦点时打开的文件会进入其他组而不是紧挨着它。关闭时，Claude 永不锁定编辑器组。已锁定的组保持锁定直到你解锁。"
+				},
+				"claudeCode.enableNewConversationShortcut": {
+					"type": "boolean",
+					"default": false,
+					"description": "按 Ctrl+Escape (Mac 上为 Cmd+Escape) 快捷键时开始新会话。"
+				},
+				"claudeCode.enableReopenClosedSessionShortcut": {
+					"type": "boolean",
+					"default": true,
+					"description": "Use Cmd/Ctrl+Shift+T to reopen the most recently closed Claude session tab. Only intercepts the shortcut when a Claude tab was the last thing closed; otherwise falls through to VS Code's normal reopen-closed-editor behavior."
+				},
+				"claudeCode.hideOnboarding": {
+					"type": "boolean",
+					"default": false,
+					"description": "在 Gode Code 中隐藏新手引导清单。"
+				},
+				"claudeCode.attachOpenFile": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"description": "Add the file that is open in the editor to your messages, and show it in the message box. When off, the file is only added along with text you select."
+				},
+				"claudeCode.attachSelection": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"description": "Add the text you select in the editor to your messages, and show it in the message box. When off, you can still add a selection from the editor as an @-mention."
+				},
+				"claudeCode.continueAfterReload": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"description": "After the window reloads or the editor restarts its extensions, a restored session continues the step that was interrupted."
+				},
+				"claudeCode.scrollToBottomOnSend": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"description": "Scroll the conversation to the bottom when you send a message. When off, the conversation stays where you left it."
+				},
+				"claudeCode.showMessageTimestamps": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"description": "Show when each message was sent. A date line marks where the day changes."
+				},
+				"claudeCode.spinnerVerbs": {
+					"type": "object",
+					"properties": {
+						"mode": {
+							"type": "string",
+							"enum": [
+								"append",
+								"replace"
+							],
+							"enumDescriptions": [
+								"Add your verbs to the built-in verbs",
+								"Show only your verbs"
+							],
+							"description": "How your verbs combine with the built-in verbs."
+						},
+						"verbs": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Verbs to show while Claude works."
+						}
+					},
+					"additionalProperties": false,
+					"default": {
+						"mode": "append",
+						"verbs": []
+					},
+					"description": "Customize the verbs shown while Claude works. Mode \"append\" adds your verbs to the built-in verbs. Mode \"replace\" shows only your verbs. With no verbs listed, Claude shows the built-in verbs."
+				},
+				"claudeCode.archiveInactiveSessions": {
+					"type": "number",
+					"enum": [
+						0,
+						1,
+						2,
+						7,
+						14
+					],
+					"enumItemLabels": [
+						"Never",
+						"1 day",
+						"2 days",
+						"7 days",
+						"14 days"
+					],
+					"default": 14,
+					"scope": "application",
+					"description": "Archive a session after this long with no activity. Sessions that are open, running, waiting for input, or unread are never archived automatically."
+				},
+				"claudeCode.usePythonEnvironment": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "Automatically activate the workspace's Python environment when running Claude. Requires the [Python](https://marketplace.visualstudio.com/items?itemName=ms-python.python) extension."
+				}
+			}
+		},
+		"jsonValidation": [
+			{
+				"fileMatch": [
+					"**/.claude/settings.json",
+					"**/.claude/settings.local.json",
+					"**/ClaudeCode/managed-settings.json",
+					"**/claude-code/managed-settings.json"
+				],
+				"url": "./claude-code-settings.schema.json"
+			}
+		],
+		"commands": [
+			{
+				"command": "claude-vscode.editor.open",
+				"title": "Gode Code: 在新标签页打开",
+				"icon": {
+					"light": "resources/gode-code-logo.svg",
+					"dark": "resources/gode-code-logo.svg"
+				}
+			},
+			{
+				"command": "claude-vscode.editor.openLast",
+				"title": "Gode Code: 打开",
+				"icon": {
+					"light": "resources/gode-code-logo.svg",
+					"dark": "resources/gode-code-logo.svg"
+				}
+			},
+			{
+				"command": "claude-vscode.primaryEditor.open",
+				"title": "Gode Code: 在主编辑器中打开",
+				"icon": {
+					"light": "resources/gode-code-logo.svg",
+					"dark": "resources/gode-code-logo.svg"
+				}
+			},
+			{
+				"command": "claude-vscode.window.open",
+				"title": "Gode Code: 在新窗口中打开"
+			},
+			{
+				"command": "claude-vscode.createWorktree",
+				"title": "Gode Code: 创建 Git Worktree"
+			},
+			{
+				"command": "claude-vscode.sidebar.open",
+				"title": "Gode Code: 在侧边栏打开",
+				"icon": {
+					"light": "resources/gode-code-logo.svg",
+					"dark": "resources/gode-code-logo.svg"
+				}
+			},
+			{
+				"command": "claude-vscode.newConversation",
+				"title": "Gode Code: 开始新会话"
+			},
+			{
+				"command": "claude-vscode.reopenClosedSession",
+				"title": "Gode Code: 重新打开已关闭的会话"
+			},
+			{
+				"command": "claude-vscode.update",
+				"title": "Gode Code: 检查并更新扩展"
+			},
+			{
+				"command": "claude-vscode.focus",
+				"title": "Gode Code: 聚焦输入框"
+			},
+			{
+				"command": "claude-vscode.focusLastMessage",
+				"title": "Gode Code: 聚焦到最后一条消息"
+			},
+			{
+				"command": "claude-vscode.blur",
+				"title": "Gode Code: 输入框失焦"
+			},
+			{
+				"command": "claude-vscode.logout",
+				"title": "Gode Code: 退出登录"
+			},
+			{
+				"command": "claude-vscode.terminal.open",
+				"title": "Gode Code: 在终端中打开",
+				"icon": {
+					"light": "resources/gode-code-logo.svg",
+					"dark": "resources/gode-code-logo.svg"
+				}
+			},
+			{
+				"command": "claude-vscode.acceptProposedDiff",
+				"title": "Gode Code: 接受建议的修改",
+				"enablement": "claude-vscode.viewingProposedDiff",
+				"icon": "$(check)"
+			},
+			{
+				"command": "claude-vscode.rejectProposedDiff",
+				"title": "Gode Code: 拒绝建议的修改",
+				"enablement": "claude-vscode.viewingProposedDiff",
+				"icon": "$(discard)"
+			},
+			{
+				"command": "claude-vscode.acceptProposedHunk",
+				"title": "Gode Code: 接受光标处的修改",
+				"enablement": "claude-vscode.viewingProposedDiff",
+				"icon": "$(check)"
+			},
+			{
+				"command": "claude-vscode.rejectProposedHunk",
+				"title": "Gode Code: 拒绝光标处的修改",
+				"enablement": "claude-vscode.viewingProposedDiff",
+				"icon": "$(discard)"
+			},
+			{
+				"command": "claude-vscode.acceptProposedHunkFromBar",
+				"title": "接受此修改",
+				"icon": "$(check)"
+			},
+			{
+				"command": "claude-vscode.rejectProposedHunkFromBar",
+				"title": "拒绝此修改",
+				"icon": "$(discard)"
+			},
+			{
+				"command": "claude-vscode.insertAtMention",
+				"title": "Gode Code: 发送到 Claude (引用选区/文件)"
+			},
+			{
+				"command": "claude-vscode.installPlugin",
+				"title": "Gode Code: 安装插件"
+			},
+			{
+				"command": "claude-code.acceptProposedDiff",
+				"title": "Gode Code: 接受建议的修改",
+				"enablement": "claude-code.viewingProposedDiff",
+				"icon": "$(check)"
+			},
+			{
+				"command": "claude-code.rejectProposedDiff",
+				"title": "Gode Code: 拒绝建议的修改",
+				"enablement": "claude-code.viewingProposedDiff",
+				"icon": "$(discard)"
+			},
+			{
+				"command": "claude-code.insertAtMentioned",
+				"title": "Gode Code: 插入提及文件"
+			},
+			{
+				"command": "claude-vscode.showLogs",
+				"title": "Gode Code: 打开日志"
+			},
+			{
+				"command": "claude-vscode.toggleFocusView",
+				"title": "Gode Code: 切换专注视图"
+			},
+			{
+				"command": "claude-vscode.openWalkthrough",
+				"title": "Gode Code: 打开新手引导向导"
+			},
+			{
+				"command": "claude-vscode.markSessionUnread",
+				"title": "Gode Code: 标记会话为未读"
+			},
+			{
+				"command": "claude-vscode.renameSessionTab",
+				"title": "Gode Code: 重命名会话标签页"
+			},
+			{
+				"command": "claude-vscode.addSessionTabToGroup",
+				"title": "Gode Code: 添加会话到分组"
+			}
+		],
+		"keybindings": [
+			{
+				"command": "claude-vscode.insertAtMention",
+				"key": "alt+k",
+				"mac": "alt+k",
+				"when": "editorTextFocus"
+			},
+			{
+				"command": "claude-vscode.focus",
+				"key": "cmd+escape",
+				"mac": "cmd+escape",
+				"win": "ctrl+escape",
+				"linux": "ctrl+escape",
+				"when": "!config.claudeCode.useTerminal && editorTextFocus"
+			},
+			{
+				"command": "claude-vscode.blur",
+				"key": "cmd+escape",
+				"mac": "cmd+escape",
+				"win": "ctrl+escape",
+				"linux": "ctrl+escape",
+				"when": "!config.claudeCode.useTerminal && !editorTextFocus"
+			},
+			{
+				"command": "claude-vscode.editor.open",
+				"key": "cmd+shift+escape",
+				"mac": "cmd+shift+escape",
+				"win": "ctrl+shift+escape",
+				"linux": "ctrl+shift+escape",
+				"when": "!config.claudeCode.useTerminal"
+			},
+			{
+				"command": "claude-vscode.terminal.open.keyboard",
+				"key": "cmd+escape",
+				"mac": "cmd+escape",
+				"win": "ctrl+escape",
+				"linux": "ctrl+escape",
+				"when": "config.claudeCode.useTerminal"
+			},
+			{
+				"command": "claude-code.insertAtMentioned",
+				"key": "cmd+alt+K",
+				"mac": "cmd+alt+K",
+				"win": "ctrl+alt+K",
+				"linux": "ctrl+alt+K",
+				"when": "editorTextFocus"
+			},
+			{
+				"command": "claude-vscode.newConversation",
+				"key": "cmd+n",
+				"mac": "cmd+n",
+				"win": "ctrl+n",
+				"linux": "ctrl+n",
+				"when": "config.claudeCode.enableNewConversationShortcut && (activeWebviewPanelId == 'claudeVSCodePanel' || (claude-vscode.sideBarActive && !editorFocus && !panelFocus))"
+			},
+			{
+				"command": "claude-vscode.toggleFocusView",
+				"key": "ctrl+alt+f",
+				"when": "(activeWebviewPanelId == 'claudeVSCodePanel' || claude-vscode.sideBarActive) && (isMac || (!(listFocus && listSupportsFind) && !inDebugRepl))"
+			},
+			{
+				"command": "claude-vscode.reopenClosedSession",
+				"key": "cmd+shift+t",
+				"mac": "cmd+shift+t",
+				"win": "ctrl+shift+t",
+				"linux": "ctrl+shift+t",
+				"when": "config.claudeCode.enableReopenClosedSessionShortcut && claude-vscode.lastClosedWasSession"
+			}
+		],
+		"viewsContainers": {
+			"activitybar": [
+				{
+					"id": "claude-sidebar",
+					"title": "Gode Code",
+					"icon": "resources/gode-code-logo.svg"
+				},
+				{
+					"id": "claude-sessions-sidebar",
+					"title": "Gode Code",
+					"icon": "resources/gode-code-logo.svg",
+					"when": "claude-vscode.sessionsListEnabled"
+				}
+			]
+		},
+		"views": {
+			"claude-sidebar": [
+				{
+					"type": "webview",
+					"id": "claudeVSCodeSidebar",
+					"name": "Gode Code"
+				}
+			],
+			"claude-sessions-sidebar": [
+				{
+					"type": "webview",
+					"id": "claudeVSCodeSessionsList",
+					"name": "历史会话",
+					"when": "claude-vscode.sessionsListEnabled"
+				}
+			]
+		},
+		"walkthroughs": [
+			{
+				"id": "claude-code-walkthrough",
+				"title": "开始使用 Gode Code",
+				"description": "在 IDE 中充分利用 Gode Code 的 AI 编程能力",
+				"steps": [
+					{
+						"id": "welcome",
+						"title": "你的 AI 编程伙伴",
+						"description": "Gode Code 帮助你在 IDE 中直接编写、编辑和理解代码。",
+						"media": {
+							"markdown": "resources/walkthrough/step1.md"
+						}
+					},
+					{
+						"id": "open-claude",
+						"title": "打开 Gode Code",
+						"description": "点击右上角的 Gode Code 图标，或按 Ctrl+Escape（Mac 为 Cmd+Escape）开始对话。",
+						"media": {
+							"markdown": "resources/walkthrough/step2.md"
+						},
+						"completionEvents": [
+							"onCommand:claude-vscode.sidebar.open",
+							"onCommand:claude-vscode.editor.open"
+						]
+					},
+					{
+						"id": "chat",
+						"title": "与 Claude 对话",
+						"description": "输入消息并按 Enter。提出问题、请求代码修改或寻求理解代码。使用 @ 提及文件作为上下文，或先选中文本提问。",
+						"media": {
+							"markdown": "resources/walkthrough/step3.md"
+						}
+					},
+					{
+						"id": "sessions",
+						"title": "历史会话",
+						"description": "点击顶部的“历史会话”按钮或输入 /resume 浏览过往会话。点击“新建聊天”按钮可随时开启新对话。",
+						"media": {
+							"markdown": "resources/walkthrough/step4.md"
+						}
+					}
+				]
+			}
+		],
+		"menus": {
+			"comments/commentThread/title": [
+				{
+					"command": "claude-vscode.acceptProposedHunkFromBar",
+					"when": "commentController == claude-code-hunks",
+					"group": "inline@1"
+				},
+				{
+					"command": "claude-vscode.rejectProposedHunkFromBar",
+					"when": "commentController == claude-code-hunks",
+					"group": "inline@2"
+				}
+			],
+			"editor/context": [
+				{
+					"command": "claude-vscode.insertAtMention",
+					"when": "editorTextFocus && resourceScheme != _claude_vscode_fs_right",
+					"group": "claudecode@0"
+				},
+				{
+					"command": "claude-vscode.acceptProposedHunk",
+					"when": "resourceScheme == _claude_vscode_fs_right",
+					"group": "claudecode@1"
+				},
+				{
+					"command": "claude-vscode.rejectProposedHunk",
+					"when": "resourceScheme == _claude_vscode_fs_right",
+					"group": "claudecode@2"
+				}
+			],
+			"editor/title": [
+				{
+					"command": "claude-vscode.acceptProposedDiff",
+					"when": "claude-vscode.viewingProposedDiff",
+					"group": "navigation"
+				},
+				{
+					"command": "claude-vscode.rejectProposedDiff",
+					"when": "claude-vscode.viewingProposedDiff",
+					"group": "navigation"
+				},
+				{
+					"command": "claude-code.acceptProposedDiff",
+					"when": "claude-code.viewingProposedDiff",
+					"group": "navigation"
+				},
+				{
+					"command": "claude-code.rejectProposedDiff",
+					"when": "claude-code.viewingProposedDiff",
+					"group": "navigation"
+				},
+				{
+					"command": "claude-vscode.editor.openLast",
+					"when": "!config.claudeCode.useTerminal",
+					"group": "navigation"
+				},
+				{
+					"command": "claude-vscode.terminal.open",
+					"when": "config.claudeCode.useTerminal",
+					"group": "navigation"
+				}
+			],
+			"webview/context": [
+				{
+					"command": "claude-vscode.markSessionUnread",
+					"when": "webviewId == 'claudeVSCodePanel'"
+				},
+				{
+					"command": "claude-vscode.renameSessionTab",
+					"when": "webviewId == 'claudeVSCodePanel'"
+				},
+				{
+					"command": "claude-vscode.addSessionTabToGroup",
+					"when": "webviewId == 'claudeVSCodePanel'"
+				}
+			],
+			"commandPalette": [
+				{
+					"command": "claude-vscode.update",
+					"when": "claude-vscode.updateSupported"
+				},
+				{
+					"command": "claude-vscode.acceptProposedHunkFromBar",
+					"when": "false"
+				},
+				{
+					"command": "claude-vscode.rejectProposedHunkFromBar",
+					"when": "false"
+				},
+				{
+					"command": "claude-vscode.markSessionUnread",
+					"when": "activeWebviewPanelId == 'claudeVSCodePanel'"
+				},
+				{
+					"command": "claude-vscode.renameSessionTab",
+					"when": "activeWebviewPanelId == 'claudeVSCodePanel'"
+				},
+				{
+					"command": "claude-vscode.addSessionTabToGroup",
+					"when": "activeWebviewPanelId == 'claudeVSCodePanel'"
+				},
+				{
+					"command": "claude-vscode.editor.openLast",
+					"when": "false"
+				},
+				{
+					"command": "claude-vscode.primaryEditor.open",
+					"when": "claude-vscode.primaryEditorEnabled"
+				},
+				{
+					"command": "claude-vscode.createWorktree",
+					"when": "claude-vscode.createWorktreeEnabled"
+				},
+				{
+					"command": "claude-vscode.blur",
+					"when": "false"
+				},
+				{
+					"command": "claude-vscode.focusLastMessage",
+					"when": "!config.claudeCode.useTerminal"
+				},
+				{
+					"command": "claude-vscode.newConversation",
+					"when": "false"
+				},
+				{
+					"command": "claude-code.insertAtMentioned",
+					"when": "config.claudeCode.useTerminal"
+				},
+				{
+					"command": "claude-vscode.insertAtMention",
+					"when": "!config.claudeCode.useTerminal"
+				},
+				{
+					"command": "claude-vscode.installPlugin",
+					"when": "claude-vscode.updateSupported"
+				}
+			]
+		}
+	},
+	"scripts": {
+		"compile": "esbuild src/bootstrap.ts --bundle --platform=node --target=node18 --external:vscode --outfile=out/extension.js --log-level=error",
+		"typecheck": "tsc --noEmit -p .",
+		"package": "npx vsce package --no-dependencies",
+		"test": "node scripts/run-tests.mjs",
+		"build:webview": "esbuild webview-src/main.tsx --bundle --format=iife --platform=browser --loader:.css=empty --outfile=webview/index.js"
+	},
+	"devDependencies": {
+		"@modelcontextprotocol/sdk": "^1.32.2",
+		"@opentelemetry/api": "^1.10.0",
+		"@types/axios": "^0.9.36",
+		"@types/debug": "^4.1.13",
+		"@types/env-paths": "^1.0.2",
+		"@types/graceful-fs": "^4.1.9",
+		"@types/jsdom": "^30.0.0",
+		"@types/lodash": "^4.17.27",
+		"@types/lru-cache": "^7.10.9",
+		"@types/ms": "^2.1.0",
+		"@types/node": "^22.0.0",
+		"@types/proper-lockfile": "^4.1.4",
+		"@types/react": "18.3.28",
+		"@types/react-dom": "18.3.7",
+		"@types/semver": "^7.8.0",
+		"@types/vscode": "^1.94.0",
+		"@types/ws": "^8.18.2",
+		"ajv": "^8.20.0",
+		"ajv-formats": "^3.0.1",
+		"axios": "^1.21.1",
+		"debug": "^4.4.3",
+		"diff": "^9.0.0",
+		"env-paths": "^4.0.0",
+		"esbuild": "^0.28.2",
+		"execa": "^10.2.1",
+		"fuse.js": "^7.5.0",
+		"graceful-fs": "^4.2.11",
+		"jsdom": "^31.0.0",
+		"jsonc-parser": "^3.3.1",
+		"lodash": "^4.18.1",
+		"lru-cache": "^11.5.3",
+		"lucide-react": "^0.468.0",
+		"marked": "^18.2.0",
+		"ms": "^2.1.3",
+		"proper-lockfile": "^4.1.2",
+		"react": "18.3.1",
+		"react-dom": "18.3.1",
+		"semver": "^7.8.6",
+		"tailwindcss": "^3.4.19",
+		"typescript": "^5.5.0",
+		"ws": "^8.22.2",
+		"zod": "^4.6.7",
+		"zod-to-json-schema": "^3.25.2"
+	},
+	"dependencies": {
+		"monaco-editor": "^0.57.0"
+	}
+}

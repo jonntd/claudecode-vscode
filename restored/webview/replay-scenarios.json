@@ -1,0 +1,584 @@
+{
+ "scenarios": [
+  {
+   "name": "thinking-block",
+   "frames": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "cwd": "/tmp/replay",
+     "session_id": "replay",
+     "model": "claude-sonnet-4",
+     "permissionMode": "auto"
+    },
+    {
+     "type": "user",
+     "uuid": "c85d60f5-6bbe-4a7d-9b15-f47bdd5b4d25",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Explain the auth flow"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "4514baeb-cb4c-4f1f-bb0a-7ff512f12729",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_02006780",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "The user wants to understand the auth flow. Let me trace the modules."
+       },
+       {
+        "type": "text",
+        "text": "The auth flow has three stages: **credential check**, session issuance, and refresh."
+       }
+      ],
+      "stop_reason": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "edit-tool",
+   "frames": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "cwd": "/tmp/replay",
+     "session_id": "replay",
+     "model": "claude-sonnet-4",
+     "permissionMode": "auto"
+    },
+    {
+     "type": "user",
+     "uuid": "77a33d4a-e295-4589-9172-04f45bbb9453",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Update the version"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "35c9c33a-07a5-42b0-908a-464aea4308bc",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_f4d545e9",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "tu_e1",
+        "name": "Edit",
+        "input": {
+         "file_path": "/tmp/replay/pkg.json",
+         "old_string": "\"version\": \"1.0.0\"",
+         "new_string": "\"version\": \"1.1.0\""
+        }
+       }
+      ],
+      "stop_reason": null
+     }
+    },
+    {
+     "type": "user",
+     "uuid": "1205ff9d-2854-4df4-a4b9-4bd24ad3dcd3",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "tu_e1",
+        "content": [
+         {
+          "type": "text",
+          "text": "The file has been updated."
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "00ddc205-b645-49e7-9e60-51d09be97661",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_d3e28d32",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Version bumped to 1.1.0."
+       }
+      ],
+      "stop_reason": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "tool-error",
+   "frames": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "cwd": "/tmp/replay",
+     "session_id": "replay",
+     "model": "claude-sonnet-4",
+     "permissionMode": "auto"
+    },
+    {
+     "type": "user",
+     "uuid": "f52bc04f-945b-4616-b868-b961cbc053a9",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Run the failing command"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "1fb4068b-bc5b-484f-8d1c-84235069cf8f",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_8633870b",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "tu_x1",
+        "name": "Bash",
+        "input": {
+         "command": "exit 1",
+         "description": "Failing command"
+        }
+       }
+      ],
+      "stop_reason": null
+     }
+    },
+    {
+     "type": "user",
+     "uuid": "68cd1ce7-40dd-4da6-95d2-0ef505c2129a",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "tu_x1",
+        "is_error": true,
+        "content": [
+         {
+          "type": "text",
+          "text": "command failed with exit code 1\nstderr: not found"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "d646ea15-dfee-43ef-a742-c6477b1d84a3",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_1567084c",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "The command failed as expected. Exit code 1."
+       }
+      ],
+      "stop_reason": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "todo-tool",
+   "frames": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "cwd": "/tmp/replay",
+     "session_id": "replay",
+     "model": "claude-sonnet-4",
+     "permissionMode": "auto"
+    },
+    {
+     "type": "user",
+     "uuid": "0699446a-e360-455f-bbb9-54f1d3535278",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Plan the migration"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "f13595b8-d77d-4232-9d95-009550fbf9db",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_311dc73f",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "tu_t1",
+        "name": "TodoWrite",
+        "input": {
+         "todos": [
+          {
+           "id": "1",
+           "content": "Schema migration",
+           "status": "in_progress",
+           "priority": "high"
+          },
+          {
+           "id": "2",
+           "content": "Data backfill",
+           "status": "pending",
+           "priority": "medium"
+          }
+         ]
+        }
+       }
+      ],
+      "stop_reason": null
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "c013135d-ba88-4f16-a25e-01b442f5dc16",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_1b812d82",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Plan tracked."
+       }
+      ],
+      "stop_reason": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "subagent",
+   "frames": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "cwd": "/tmp/replay",
+     "session_id": "replay",
+     "model": "claude-sonnet-4",
+     "permissionMode": "auto"
+    },
+    {
+     "type": "user",
+     "uuid": "d250bb6b-2d00-4db0-a473-1c1a87a05ca4",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Search in parallel"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "c03817b6-57f4-4c23-af16-baaf61886545",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_sa",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "tu_a1",
+        "name": "Task",
+        "input": {
+         "description": "Search tests",
+         "prompt": "find all tests"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "type": "user",
+     "uuid": "fe4dc3a4-9072-45b9-a747-2a8968a6be2a",
+     "session_id": "replay",
+     "parent_tool_use_id": "tu_a1",
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "found 3 tests"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "57271ff6-1862-49a9-b325-b82d0a3de065",
+     "session_id": "replay",
+     "parent_tool_use_id": "tu_a1",
+     "message": {
+      "id": "msg_sa2",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Subagent done: 3 tests."
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "a4094094-2318-47af-8beb-488d0b32b1fe",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_5056f8f4",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "All searches complete."
+       }
+      ],
+      "stop_reason": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "permission-card",
+   "frames": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "cwd": "/tmp/replay",
+     "session_id": "replay",
+     "model": "claude-sonnet-4",
+     "permissionMode": "default"
+    },
+    {
+     "type": "user",
+     "uuid": "0d93477e-f471-4b7f-907b-9b7ba155401a",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Delete the temp file"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "dcab8666-95f3-4294-94cb-263e9f02d978",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_cf006def",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "tu_p1",
+        "name": "Bash",
+        "input": {
+         "command": "rm /tmp/x",
+         "description": "Delete temp"
+        }
+       }
+      ],
+      "stop_reason": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "cjk-markdown",
+   "frames": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "cwd": "/tmp/replay",
+     "session_id": "replay",
+     "model": "claude-sonnet-4",
+     "permissionMode": "auto"
+    },
+    {
+     "type": "user",
+     "uuid": "e400672f-a623-436a-aa71-0a46109c47ee",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "用中文总结"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "fad9f262-6507-449e-b45f-f37d525e0897",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_55f252e5",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "## 总结\n\n- 中文**加粗**与`行内代码`\n- 表格:\n\n| 列一 | 列二 |\n|---|---|\n| 甲 | 乙 |\n\n> 引用块:测试 🎉 emoji 与链接 [文档](https://example.com)\n\n```bash\necho \"你好世界\"\n```"
+       }
+      ],
+      "stop_reason": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "edge-shapes",
+   "frames": [
+    {
+     "type": "system",
+     "subtype": "init",
+     "cwd": "/tmp/replay",
+     "session_id": "replay",
+     "model": "claude-sonnet-4",
+     "permissionMode": "auto"
+    },
+    {
+     "type": "user",
+     "uuid": "b6542d7d-fcd4-4b4e-b3d1-b7a232698b14",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": []
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "74d4850e-1b90-4e37-a12b-4509c412f7ca",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "id": "msg_665602bf",
+      "model": "claude-sonnet-4",
+      "role": "assistant",
+      "content": [],
+      "stop_reason": null
+     }
+    },
+    {
+     "type": "user",
+     "uuid": "fbdea375-8d56-4f05-9706-eac57fbd57f4",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": "plain string content"
+     }
+    },
+    {
+     "type": "assistant",
+     "uuid": "73e270cb-db6c-496e-bd8f-ccd7b32284c7",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "assistant"
+     }
+    },
+    {
+     "type": "user",
+     "uuid": "883a05c9-1ff3-4788-a430-5cc20a8b6899",
+     "session_id": "replay",
+     "parent_tool_use_id": null,
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "after edge cases"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

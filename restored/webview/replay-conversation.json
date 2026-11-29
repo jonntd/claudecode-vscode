@@ -1,0 +1,119 @@
+{
+ "frames": [
+  {
+   "type": "system",
+   "subtype": "init",
+   "cwd": "/tmp/replay",
+   "session_id": "replay",
+   "model": "claude-sonnet-4",
+   "permissionMode": "auto"
+  },
+  {
+   "type": "user",
+   "uuid": "2ed13aa9-68b4-4185-bc4e-b582eac79a5a",
+   "session_id": "replay",
+   "parent_tool_use_id": null,
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Fix the login flow in src/auth.py and add tests"
+     }
+    ]
+   }
+  },
+  {
+   "type": "assistant",
+   "uuid": "372035d5-94bb-4d2d-8adb-fa7d8f566568",
+   "session_id": "replay",
+   "parent_tool_use_id": null,
+   "message": {
+    "id": "msg_01",
+    "model": "claude-sonnet-4",
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "I'll fix the login flow. Here's what I found:\n\n## Issues\n1. **Session validation** skips expiry checks\n2. The `login()` helper doesn't handle rate limits\n\nLet me look at the relevant code first."
+     }
+    ]
+   }
+  },
+  {
+   "type": "assistant",
+   "uuid": "a6332564-93ca-431a-b8b8-b8ed57930c2a",
+   "session_id": "replay",
+   "parent_tool_use_id": null,
+   "message": {
+    "id": "msg_02",
+    "model": "claude-sonnet-4",
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "toolu_01",
+      "name": "Bash",
+      "input": {
+       "command": "grep -n \"def login\" src/auth.py",
+       "description": "Find login helper"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "user",
+   "uuid": "20d1e9da-3078-4337-840b-91aacb214cd5",
+   "session_id": "replay",
+   "parent_tool_use_id": null,
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "tool_use_id": "toolu_01",
+      "content": [
+       {
+        "type": "text",
+        "text": "42:def login(user, pwd):\n43:    return session.create(user)"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "type": "assistant",
+   "uuid": "b351b7ba-388d-4a1d-899e-0a437efbcef9",
+   "session_id": "replay",
+   "parent_tool_use_id": null,
+   "message": {
+    "id": "msg_03",
+    "model": "claude-sonnet-4",
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "Found it. The fix adds expiry validation:\n\n```python\ndef login(user, pwd):\n    session = session.create(user)\n    if session.is_expired():\n        raise AuthError(\"expired\")\n    return session\n```\n\nThis keeps the [API contract](https://example.com/docs) intact."
+     }
+    ]
+   }
+  },
+  {
+   "type": "result",
+   "subtype": "success",
+   "is_error": false,
+   "duration_ms": 4200,
+   "result": "Done",
+   "session_id": "replay",
+   "total_cost_usd": 0.012,
+   "modelUsage": {
+    "claude-sonnet-4": {
+     "contextWindow": 200000,
+     "maxOutputTokens": 32000
+    }
+   }
+  }
+ ]
+}
