@@ -60,9 +60,10 @@ jobs:
 
       - name: Build bundles
         working-directory: restored
+        # index.original.css 是本地原版对照件，被 .gitignore 排除、CI 不存在；
+        # build:webview 用 --loader:.css=empty 不写 CSS，仓库里的 webview/index.css 原样保留即可。
         run: |
           npm run build:webview
-          cp webview/index.original.css webview/index.css
           npm run compile
 
       - name: Unblock native binary in VSIX
