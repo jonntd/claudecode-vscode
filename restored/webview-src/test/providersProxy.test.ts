@@ -608,4 +608,50 @@ describe("providersProxy: 审查回归修复", () => {
     assert.match(input[0]!.content[0]!.text ?? "", /<document title="spec\.md">/);
     assert.equal(input[1]!.content[0]!.text, "总结这个文档");
   });
+
+  test("OpenAI 上游无 /v1 时优先请求 /v1/chat/completions，收到 404 自动回退 /chat/completions 并缓存", async () => {
+    const httpMod = await import("http");
+    const seenPaths: string[] = [];
+    const server = httpMod.createServer((req, res) => {
+      seenPaths.push(req.url ?? "");
+      if (req.url === "/v1/chat/completions") {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "not found" } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: "chatcmpl-fallback",
+          choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address() as import("net").AddressInfo;
+    const proxy = await createTranslationProxy(() => undefined);
+    try {
+      proxy.setUpstream({ apiType: "openai-chat-completions", baseUrl: `http://127.0.0.1:${address.port}` });
+      const first = await fetch(`${proxy.url}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-4o", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }),
+      });
+      assert.equal(first.status, 200);
+      assert.deepEqual(seenPaths, ["/v1/chat/completions", "/chat/completions"]);
+
+      // 第二次请求应直接命中缓存的 /chat/completions，不再多发一次 404
+      const second = await fetch(`${proxy.url}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-4o", max_tokens: 16, messages: [{ role: "user", content: "hi2" }] }),
+      });
+      assert.equal(second.status, 200);
+      assert.deepEqual(seenPaths, ["/v1/chat/completions", "/chat/completions", "/chat/completions"]);
+    } finally {
+      await proxy.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

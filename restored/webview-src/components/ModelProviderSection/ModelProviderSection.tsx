@@ -661,7 +661,7 @@ function ProviderDetail(props: {
         />
       </FieldRow>
       <FieldRow label={STR.baseUrl}>
-        <TextField value={baseUrl} onChange={setBaseUrl} placeholder="https://…" />
+        <TextField value={baseUrl} onChange={setBaseUrl} placeholder="https://…（自动识别 /v1）" />
       </FieldRow>
       <FieldRow label={STR.apiKey} hint={apiKey ? undefined : STR.noApiKeyWarning}>
         <div style={{ display: "flex", gap: 4, alignItems: "center" }}>

@@ -23,15 +23,22 @@ export type ModelhubFetchModelsResult =
 
 /** 兼容 anthropic / gemini / openai-compatible 三种渠道方言的 `/models` 端点（按顺序尝试）。 */
 export function candidateModelListUrls(baseUrl: string, dialect: string): string[] {
+  const clean = baseUrl
+    .replace(/\/+$/, "")
+    .replace(/\/v1\/(messages|chat\/completions|responses)$/i, "/v1")
+    .replace(/\/(messages|chat\/completions|responses)$/i, "");
   if (dialect === "anthropic") {
-    return [`${baseUrl}/v1/models`, `${baseUrl}/models`];
+    const root = clean.replace(/\/v1$/i, "");
+    return [`${root}/v1/models`, `${root}/models`];
   }
   if (dialect === "gemini") {
-    return [`${baseUrl}/v1beta/models`, `${baseUrl}/models`];
+    const root = clean.replace(/\/v1beta$/i, "");
+    return [`${root}/v1beta/models`, `${root}/models`];
   }
-  const urls = [`${baseUrl}/models`];
-  if (!/\/v\d+[a-z]*$/i.test(baseUrl)) urls.push(`${baseUrl}/v1/models`);
-  return urls;
+  if (/\/v\d+[a-z]*$/i.test(clean)) {
+    return [`${clean}/models`];
+  }
+  return [`${clean}/v1/models`, `${clean}/models`];
 }
 
 /** 与官方「平均缓存命中率」无关；此处按模型名猜测视觉能力（探测器不可用时的兜底）。 */

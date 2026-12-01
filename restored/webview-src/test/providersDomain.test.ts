@@ -98,6 +98,18 @@ describe("providersDomain: routingEnv", () => {
     const envWithWindow: NodeJS.ProcessEnv = {};
     applyProviderRoutingEnv(envWithWindow, { ...routing, contextWindow: 128000 });
     assert.equal(envWithWindow.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "128000");
+
+    // anthropic-messages 智能剥离多余的 /v1、/messages、/v1/messages 后缀
+    for (const rawUrl of [
+      "https://api.example.com/v1",
+      "https://api.example.com/v1/",
+      "https://api.example.com/v1/messages",
+      "https://api.example.com/messages/",
+    ]) {
+      const normalizedEnv: NodeJS.ProcessEnv = {};
+      applyProviderRoutingEnv(normalizedEnv, { ...routing, baseUrl: rawUrl });
+      assert.equal(normalizedEnv.ANTHROPIC_BASE_URL, "https://api.example.com");
+    }
   });
 
   test("resolution 缺失 → env 零改动;openai 无代理 → fail-closed 抛错", () => {

@@ -34,7 +34,7 @@ export function applyProviderRoutingEnv(
 
   let effectiveBaseUrl: string;
   if (apiType === "anthropic-messages") {
-    effectiveBaseUrl = normalizeBaseUrl(baseUrl);
+    effectiveBaseUrl = normalizeAnthropicBaseUrl(baseUrl);
   } else {
     // openai-* 必须经翻译代理;代理未就绪时 fail-closed(不注入,回退原生端点)并在日志面暴露。
     if (!proxyBaseUrl) {
@@ -62,7 +62,18 @@ export function applyProviderRoutingEnv(
   env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = "1";
 }
 
-/** 宽容归一:去尾斜杠。CLI/SDK 会在 baseURL 后追加 /v1/messages 等路径; baseUrl 语义与 ZCodium 一致(填到 /v1 之前)。 */
+/** 宽容归一:去尾斜杠。 */
 export function normalizeBaseUrl(value: string): string {
   return value.trim().replace(/\/+$/, "");
+}
+
+/**
+ * Anthropic 专用归一:CLI/SDK 会在 ANTHROPIC_BASE_URL 后自动追加 /v1/messages。
+ * 若用户多填了 /v1、/messages 或 /v1/messages 后缀,自动剥离以避免 /v1/v1/messages 404。
+ */
+export function normalizeAnthropicBaseUrl(value: string): string {
+  let clean = normalizeBaseUrl(value);
+  clean = clean.replace(/\/v1\/messages$/i, "").replace(/\/messages$/i, "");
+  clean = clean.replace(/\/v1$/i, "");
+  return clean.replace(/\/+$/, "");
 }

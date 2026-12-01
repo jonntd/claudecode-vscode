@@ -562,20 +562,27 @@ function writeSse(res: http.ServerResponse, event: AnthropicStreamEvent): void {
   res.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);
 }
 
-/** 上游 URL 归一:<base>/chat/completions;与 model-listing 同规则(根路径缺 /v1 不补,用户按供应商文档填全)。 */
-function upstreamChatUrl(baseUrl: string): string {
+/**
+ * 智能生成 OpenAI 上游候选端点:
+ * - 已含 /chat/completions 或 /responses 后缀: 原样使用
+ * - 路径末尾已带版本号(如 /v1、/v3、/v4、/v1beta): 直接追加端点
+ * - 根路径缺版本号: 优先尝试 /v1/<endpoint>，404/405 时自动回退 <base>/<endpoint>
+ */
+export function candidateOpenAiUrls(baseUrl: string, isResponses: boolean): string[] {
   const normalized = normalizeBaseUrl(baseUrl);
-  return normalized.endsWith("/chat/completions") ? normalized : `${normalized}/chat/completions`;
-}
-
-/** Responses API 端点:{base}/responses(与 chat 同规则:用户 baseUrl 按供应商文档填全)。 */
-function upstreamResponsesUrl(baseUrl: string): string {
-  const normalized = normalizeBaseUrl(baseUrl);
-  return normalized.endsWith("/responses") ? normalized : `${normalized}/responses`;
+  const suffix = isResponses ? "/responses" : "/chat/completions";
+  if (normalized.toLowerCase().endsWith(suffix)) {
+    return [normalized];
+  }
+  if (/\/v\d+[a-z]*$/i.test(normalized)) {
+    return [`${normalized}${suffix}`];
+  }
+  return [`${normalized}/v1${suffix}`, `${normalized}${suffix}`];
 }
 
 export function createTranslationProxy(log: (message: string) => void): Promise<TranslationProxy> {
   const state: UpstreamState = { config: { apiType: "openai-chat-completions", baseUrl: "" } };
+  const resolvedUrlCache = new Map<string, string>();
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("error", (error) => {
@@ -613,7 +620,7 @@ export function createTranslationProxy(log: (message: string) => void): Promise<
           );
           return;
         }
-        await handleMessagesRequest(raw, req, res, state.config, log);
+        await handleMessagesRequest(raw, req, res, state.config, log, resolvedUrlCache);
       } catch (error) {
         log(`翻译代理请求处理失败: ${String(error)}`);
         if (!res.headersSent) {
@@ -658,6 +665,7 @@ async function handleMessagesRequest(
   res: http.ServerResponse,
   upstream: TranslationUpstreamConfig,
   log: (message: string) => void,
+  resolvedUrlCache: Map<string, string>,
 ): Promise<void> {
   let parsed: Record<string, unknown>;
   try {
@@ -677,10 +685,14 @@ async function handleMessagesRequest(
     ...(upstream.apiKey ? { Authorization: `Bearer ${upstream.apiKey}` } : {}),
     ...(upstream.headers ?? {}),
   };
-  const target = isResponses ? upstreamResponsesUrl(upstream.baseUrl) : upstreamChatUrl(upstream.baseUrl);
-  log(`翻译代理 → 上游 ${target} (stream=${stream})`);
+  const candidates = candidateOpenAiUrls(upstream.baseUrl, isResponses);
+  const cacheKey = `${upstream.apiType}:${normalizeBaseUrl(upstream.baseUrl)}`;
+  const cachedTarget = resolvedUrlCache.get(cacheKey);
+  const orderedTargets =
+    cachedTarget && candidates.includes(cachedTarget)
+      ? [cachedTarget, ...candidates.filter((item) => item !== cachedTarget)]
+      : candidates;
   const body = JSON.stringify(translated);
-  const transport = target.startsWith("https:") ? https : http;
   const sendErrorJson = (statusCode: number, message: string): void => {
     if (!res.headersSent && !res.destroyed) {
       res.writeHead(statusCode, { "content-type": "application/json" });
@@ -693,109 +705,130 @@ async function handleMessagesRequest(
       }
     }
   };
-  const upstreamReq = transport.request(
-    target,
-    { method: "POST", headers: { ...headers, "content-length": Buffer.byteLength(body) } },
-    (upstreamRes) => {
-      const status = upstreamRes.statusCode ?? 502;
-      if (status >= 400) {
-        // 上游错误 → Anthropic error 信封
-        const errorChunks: Buffer[] = [];
-        upstreamRes.on("data", (chunk: Buffer) => errorChunks.push(chunk));
-        upstreamRes.on("error", (error) => {
-          log(`上游错误响应读取失败: ${String(error)}`);
-          sendErrorJson(502, `Upstream error response failed: ${String(error)}`);
-        });
-        upstreamRes.on("end", () => {
-          const text = Buffer.concat(errorChunks).toString("utf8");
-          let message = text.slice(0, 2000);
-          try {
-            const parsedError = JSON.parse(text) as Record<string, unknown>;
-            const inner = (parsedError.error ?? parsedError) as Record<string, unknown>;
-            if (inner && typeof inner.message === "string") message = inner.message;
-          } catch {
-            // 保留原文
-          }
-          sendErrorJson(status, message);
-        });
-        return;
-      }
-      if (!stream) {
-        const responseChunks: Buffer[] = [];
-        upstreamRes.on("data", (chunk: Buffer) => responseChunks.push(chunk));
-        upstreamRes.on("error", (error) => {
-          log(`上游非流式响应读取失败: ${String(error)}`);
-          sendErrorJson(502, `Upstream response failed: ${String(error)}`);
-        });
-        upstreamRes.on("end", () => {
-          try {
-            const payload = JSON.parse(Buffer.concat(responseChunks).toString("utf8")) as Record<string, unknown>;
-            const translatedResponse = isResponses
-              ? translateResponsesResponseToAnthropic(payload, "")
-              : translateChatCompletionsResponseToAnthropic(payload, "");
-            if (!res.headersSent && !res.destroyed) {
-              res.writeHead(200, { "content-type": "application/json" });
-            }
-            if (!res.writableEnded && !res.destroyed) {
-              res.end(JSON.stringify(translatedResponse));
-            }
-          } catch (error) {
-            sendErrorJson(502, `上游响应解析失败: ${String(error)}`);
-          }
-        });
-        return;
-      }
-      // 流式:SSE 行解析(chunk 边界安全)→ 增量翻译器 → Anthropic SSE
-      if (!res.headersSent && !res.destroyed) {
-        res.writeHead(200, {
-          "content-type": "text/event-stream",
-          "cache-control": "no-cache",
-          connection: "keep-alive",
-        });
-      }
-      const translator = isResponses
-        ? createResponsesStreamTranslator("")
-        : createChatCompletionsStreamTranslator("");
-      let buffer = "";
-      upstreamRes.setEncoding("utf8");
-      upstreamRes.on("data", (fragment: string) => {
-        if (res.destroyed || res.writableEnded) return;
-        buffer += fragment;
-        let index = buffer.indexOf("\n");
-        while (index >= 0) {
-          const line = buffer.slice(0, index).trimEnd();
-          buffer = buffer.slice(index + 1);
-          index = buffer.indexOf("\n");
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          try {
-            const chunk = JSON.parse(payload) as Record<string, unknown>;
-            for (const event of translator.feed(chunk)) writeSse(res, event);
-          } catch (error) {
-            log(`SSE chunk 解析失败(忽略): ${String(error)}`);
-          }
-        }
-      });
-      upstreamRes.on("end", () => {
-        if (!res.destroyed && !res.writableEnded) {
-          for (const event of translator.finish()) writeSse(res, event);
-          res.end();
-        }
-      });
-      upstreamRes.on("error", (error) => {
-        log(`上游流错误: ${String(error)}`);
-        if (!res.destroyed && !res.writableEnded) res.end();
-      });
-    },
-  );
+  let activeUpstreamReq: http.ClientRequest | undefined;
   res.on("close", () => {
-    if (!res.writableEnded && !upstreamReq.destroyed) upstreamReq.destroy();
+    if (!res.writableEnded && activeUpstreamReq && !activeUpstreamReq.destroyed) {
+      activeUpstreamReq.destroy();
+    }
   });
-  upstreamReq.on("error", (error) => {
-    log(`上游请求失败: ${String(error)}`);
-    sendErrorJson(502, `Upstream request failed: ${String(error)}`);
-  });
+  const dispatchUpstream = (attemptIndex: number): void => {
+    const target = orderedTargets[attemptIndex];
+    log(`翻译代理 → 上游 ${target} (stream=${stream})`);
+    const transport = target.startsWith("https:") ? https : http;
+    const upstreamReq = transport.request(
+      target,
+      { method: "POST", headers: { ...headers, "content-length": Buffer.byteLength(body) } },
+      (upstreamRes) => {
+        const status = upstreamRes.statusCode ?? 502;
+        if ((status === 404 || status === 405) && attemptIndex + 1 < orderedTargets.length) {
+          resolvedUrlCache.delete(cacheKey);
+          upstreamRes.resume();
+          upstreamRes.on("end", () => {
+            if (!res.destroyed && !res.writableEnded) {
+              dispatchUpstream(attemptIndex + 1);
+            }
+          });
+          return;
+        }
+        if (status >= 400) {
+          // 上游错误 → Anthropic error 信封
+          const errorChunks: Buffer[] = [];
+          upstreamRes.on("data", (chunk: Buffer) => errorChunks.push(chunk));
+          upstreamRes.on("error", (error) => {
+            log(`上游错误响应读取失败: ${String(error)}`);
+            sendErrorJson(502, `Upstream error response failed: ${String(error)}`);
+          });
+          upstreamRes.on("end", () => {
+            const text = Buffer.concat(errorChunks).toString("utf8");
+            let message = text.slice(0, 2000);
+            try {
+              const parsedError = JSON.parse(text) as Record<string, unknown>;
+              const inner = (parsedError.error ?? parsedError) as Record<string, unknown>;
+              if (inner && typeof inner.message === "string") message = inner.message;
+            } catch {
+              // 保留原文
+            }
+            sendErrorJson(status, message);
+          });
+          return;
+        }
+        resolvedUrlCache.set(cacheKey, target);
+        if (!stream) {
+          const responseChunks: Buffer[] = [];
+          upstreamRes.on("data", (chunk: Buffer) => responseChunks.push(chunk));
+          upstreamRes.on("error", (error) => {
+            log(`上游非流式响应读取失败: ${String(error)}`);
+            sendErrorJson(502, `Upstream response failed: ${String(error)}`);
+          });
+          upstreamRes.on("end", () => {
+            try {
+              const payload = JSON.parse(Buffer.concat(responseChunks).toString("utf8")) as Record<string, unknown>;
+              const translatedResponse = isResponses
+                ? translateResponsesResponseToAnthropic(payload, "")
+                : translateChatCompletionsResponseToAnthropic(payload, "");
+              if (!res.headersSent && !res.destroyed) {
+                res.writeHead(200, { "content-type": "application/json" });
+              }
+              if (!res.writableEnded && !res.destroyed) {
+                res.end(JSON.stringify(translatedResponse));
+              }
+            } catch (error) {
+              sendErrorJson(502, `上游响应解析失败: ${String(error)}`);
+            }
+          });
+          return;
+        }
+        // 流式:SSE 行解析(chunk 边界安全)→ 增量翻译器 → Anthropic SSE
+        if (!res.headersSent && !res.destroyed) {
+          res.writeHead(200, {
+            "content-type": "text/event-stream",
+            "cache-control": "no-cache",
+            connection: "keep-alive",
+          });
+        }
+        const translator = isResponses
+          ? createResponsesStreamTranslator("")
+          : createChatCompletionsStreamTranslator("");
+        let buffer = "";
+        upstreamRes.setEncoding("utf8");
+        upstreamRes.on("data", (fragment: string) => {
+          if (res.destroyed || res.writableEnded) return;
+          buffer += fragment;
+          let index = buffer.indexOf("\n");
+          while (index >= 0) {
+            const line = buffer.slice(0, index).trimEnd();
+            buffer = buffer.slice(index + 1);
+            index = buffer.indexOf("\n");
+            if (!line.startsWith("data:")) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            try {
+              const chunk = JSON.parse(payload) as Record<string, unknown>;
+              for (const event of translator.feed(chunk)) writeSse(res, event);
+            } catch (error) {
+              log(`SSE chunk 解析失败(忽略): ${String(error)}`);
+            }
+          }
+        });
+        upstreamRes.on("end", () => {
+          if (!res.destroyed && !res.writableEnded) {
+            for (const event of translator.finish()) writeSse(res, event);
+            res.end();
+          }
+        });
+        upstreamRes.on("error", (error) => {
+          log(`上游流错误: ${String(error)}`);
+          if (!res.destroyed && !res.writableEnded) res.end();
+        });
+      },
+    );
+    activeUpstreamReq = upstreamReq;
+    upstreamReq.on("error", (error) => {
+      log(`上游请求失败: ${String(error)}`);
+      sendErrorJson(502, `Upstream request failed: ${String(error)}`);
+    });
+    upstreamReq.end(body);
+  };
   void req;
-  upstreamReq.end(body);
+  dispatchUpstream(0);
 }
