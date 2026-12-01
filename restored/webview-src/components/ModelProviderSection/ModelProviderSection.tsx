@@ -196,6 +196,7 @@ export function ModelProviderSection(props: {
 
   const deleteProvider = async (providerId: string) => {
     await run(() => api.deletePersonalProvider(providerId));
+    if (activeSelection?.providerId === providerId) setActiveSelection(null);
     setDeleteConfirmOpen(false);
   };
 
@@ -333,7 +334,12 @@ export function ModelProviderSection(props: {
             }}
             onOpenHeadersDialog={() => setHeadersDialogOpen(true)}
             onReorderModels={reorderModels}
-            onDeleteModel={(modelId) => run(() => api.deletePersonalModel(selectedProvider.providerId, modelId))}
+            onDeleteModel={async (modelId) => {
+              await run(() => api.deletePersonalModel(selectedProvider.providerId, modelId));
+              if (activeSelection?.providerId === selectedProvider.providerId && activeSelection.modelId === modelId) {
+                setActiveSelection(null);
+              }
+            }}
           />
         ) : (
           <div style={{ fontSize: 12, color: COLORS.fgMuted }}>{STR.emptyHint}</div>
@@ -746,7 +752,7 @@ function ProviderDetail(props: {
         activeSelection={props.activeSelection}
         onActivate={(modelId) => void props.onActivate(provider, modelId)}
         onEdit={(model) => props.onEditModel(draftFromModelConfig(props.provider.providerId, model.modelId, model.personalExactConfig ?? model.effectiveConfig, false))}
-        onDelete={(modelId) => void props.onReorderModels(provider.providerId, orderedModels.map((entry) => entry.modelId).filter((entry) => entry !== modelId)).then(() => props.api.deletePersonalModel(provider.providerId, modelId).catch(() => undefined))}
+        onDelete={(modelId) => void props.onDeleteModel(modelId)}
         onReorder={(fromIndex, toIndex) => {
           const ids = orderedModels.map((entry) => entry.modelId);
           const [moved] = ids.splice(fromIndex, 1);

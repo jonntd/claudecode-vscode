@@ -1467,5 +1467,27 @@ test("会话行点击救援:click 缺失时补发、正常时不双发", async (
     );
     await tick();
     assert.equal(clicksR1, 0, "右键不得补发");
+
+    // ⑤ 点击行内嵌套按钮 → 不救援外层行，避免误切换会话
+    doc.body.insertAdjacentHTML(
+      "beforeend",
+      '<button class="sessionItem_OOQiHg" id="r5"><span class="t">s5</span><button id="r5-del" type="button">x</button></button>',
+    );
+    const r5 = doc.getElementById("r5")!;
+    const r5Del = doc.getElementById("r5-del")!;
+    let clicksR5 = 0;
+    r5.addEventListener("click", () => clicksR5++);
+    r5Del.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerdown", {
+        bubbles: true, cancelable: true, button: 0, clientX: 1, clientY: 1,
+      }),
+    );
+    r5Del.dispatchEvent(
+      new (doc.defaultView as unknown as typeof window).MouseEvent("pointerup", {
+        bubbles: true, cancelable: true, button: 0, clientX: 1, clientY: 1,
+      }),
+    );
+    await tick();
+    assert.equal(clicksR5, 0, "行内嵌套按钮不得触发外层行点击救援");
   });
 });

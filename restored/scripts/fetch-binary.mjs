@@ -17,7 +17,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, rename, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -62,45 +62,46 @@ async function fetchOne(version, platform) {
   const spec = `@anthropic-ai/claude-code-${platform}@${version}`;
   const destDir = join(ROOT, "resources", "native-binaries", platform);
   const dest = join(destDir, binary);
-  const tmpDir = join(ROOT, ".tmp-fetch-binary");
-
-  await rm(tmpDir, { recursive: true, force: true });
-  await mkdir(tmpDir, { recursive: true });
   await mkdir(destDir, { recursive: true });
+  const tmpDir = await mkdtemp(join(ROOT, ".tmp-fetch-binary-"));
 
-  console.log(`[fetch-binary] ↓ ${spec}`);
-  const tgzName = execFileSync("npm", ["pack", spec, "--pack-destination", tmpDir], {
-    cwd: ROOT,
-    encoding: "utf8",
-    timeout: 600_000,
-    stdio: ["ignore", "pipe", "inherit"],
-  })
-    .trim()
-    .split("\n")
-    .pop()
-    .trim();
-  if (!tgzName.endsWith(".tgz")) {
-    throw new Error(`unexpected npm pack output: ${tgzName}`);
+  try {
+    console.log(`[fetch-binary] ↓ ${spec}`);
+    const packStdout = execFileSync("npm", ["pack", spec, "--pack-destination", tmpDir], {
+      cwd: ROOT,
+      encoding: "utf8",
+      timeout: 600_000,
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const tgzName = packStdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .reverse()
+      .find((line) => line.endsWith(".tgz"));
+    if (!tgzName) {
+      throw new Error(`unexpected npm pack output: ${packStdout.trim()}`);
+    }
+
+    // BSD tar (macOS) 与 GNU tar (Linux) 均支持精确路径 + --strip-components=1，
+    // 无需 --wildcards（那是参考脚本在 glob 抽取时才需要的）。
+    const extractDir = join(tmpDir, "x");
+    await mkdir(extractDir, { recursive: true });
+    execFileSync(
+      "tar",
+      ["xzf", join(tmpDir, tgzName), "-C", extractDir, "--strip-components=1", `package/${binary}`],
+      { stdio: "inherit", timeout: 600_000 },
+    );
+
+    const src = join(extractDir, binary);
+    await rm(dest, { force: true });
+    await rename(src, dest);
+    if (!platform.startsWith("win32")) await chmod(dest, 0o755);
+
+    const size = (await stat(dest)).size;
+    console.log(`[fetch-binary] ✓ ${platform} → ${dest} (${(size / 1024 / 1024).toFixed(0)} MB)`);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
   }
-
-  // BSD tar (macOS) 与 GNU tar (Linux) 均支持精确路径 + --strip-components=1，
-  // 无需 --wildcards（那是参考脚本在 glob 抽取时才需要的）。
-  const extractDir = join(tmpDir, "x");
-  await mkdir(extractDir, { recursive: true });
-  execFileSync(
-    "tar",
-    ["xzf", join(tmpDir, tgzName), "-C", extractDir, "--strip-components=1", `package/${binary}`],
-    { stdio: "inherit", timeout: 600_000 },
-  );
-
-  const src = join(extractDir, binary);
-  await rm(dest, { force: true });
-  await rename(src, dest);
-  if (!platform.startsWith("win32")) await chmod(dest, 0o755);
-
-  const size = (await stat(dest)).size;
-  console.log(`[fetch-binary] ✓ ${platform} → ${dest} (${(size / 1024 / 1024).toFixed(0)} MB)`);
-  await rm(tmpDir, { recursive: true, force: true });
 }
 
 async function main() {

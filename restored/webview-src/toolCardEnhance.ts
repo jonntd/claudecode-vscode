@@ -181,9 +181,6 @@ const CHEVRON_SVG =
   'stroke="currentColor" stroke-width="1.5" stroke-linecap="round" ' +
   'stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 
-/* 需要正文里真实键入的卡(文本框可见才能作答),折叠会直接坏功能 */
-const FORM_KINDS: ReadonlySet<string> = new Set(["ask"]);
-
 /** 工具名 → 图标类别(同时驱动 CSS 着色与折叠策略) */
 export function classifyToolKind(rawName: string): string {
   const n = (rawName || "").trim().toLowerCase();

@@ -654,4 +654,55 @@ describe("providersProxy: 审查回归修复", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  test("candidateOpenAiUrls 剥离与 apiType 不匹配的端点后缀，candidateModelListUrls 自动 trim 空白", async () => {
+    const { candidateOpenAiUrls } = await import("../../src/modelProviders/translationProxy");
+    const { candidateModelListUrls } = await import("../../src/modelProviders/modelhubFetchModels");
+    assert.deepEqual(candidateOpenAiUrls("https://api.example.com/v1/chat/completions", true), [
+      "https://api.example.com/v1/responses",
+    ]);
+    assert.deepEqual(candidateOpenAiUrls("https://api.example.com/responses", false), [
+      "https://api.example.com/v1/chat/completions",
+      "https://api.example.com/chat/completions",
+    ]);
+    assert.deepEqual(candidateModelListUrls("  https://api.example.com/v1/  ", "openai"), [
+      "https://api.example.com/v1/models",
+    ]);
+  });
+
+  test("resolveEndpointUrl 识别 /v4 等版本号且自动 trim，流式 100% 缓存命中不重复计入 input_tokens", async () => {
+    const { resolveEndpointUrl } = await import("../../src/modelProviders/promptEnhance");
+    assert.equal(resolveEndpointUrl("  https://open.bigmodel.cn/api/paas/v4  ", false), "https://open.bigmodel.cn/api/paas/v4/chat/completions");
+    assert.equal(resolveEndpointUrl("https://api.example.com/v2", true), "https://api.example.com/v2/messages");
+
+    const translator = createChatCompletionsStreamTranslator("gpt-4o");
+    const events = translator.feed({
+      id: "chatcmpl-cache-100",
+      model: "gpt-4o",
+      choices: [{ index: 0, delta: { content: "hi" } }],
+      usage: { prompt_tokens: 100, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 100 } },
+    });
+    const startEvent = events.find((e) => e.event === "message_start");
+    assert.ok(startEvent);
+    const usage = (startEvent.data.message as { usage: Record<string, number> }).usage;
+    assert.equal(usage.input_tokens, 0);
+    assert.equal(usage.cache_read_input_tokens, 100);
+  });
+
+  test("Responses 流式翻译器对提前关闭的块收到 output_item.done 不重复发射 content_block_stop", async () => {
+    const { createResponsesStreamTranslator } = await import("../../src/modelProviders/translationResponses");
+    const translator = createResponsesStreamTranslator("gpt-5");
+    const all = [
+      ...translator.feed({ type: "response.created", response: { id: "resp_dup", model: "gpt-5" } }),
+      ...translator.feed({ type: "response.output_item.added", output_index: 0, item: { type: "reasoning" } }),
+      ...translator.feed({ type: "response.reasoning_text.delta", delta: "hmm" }),
+      ...translator.feed({ type: "response.output_text.delta", delta: "ok" }),
+      ...translator.feed({ type: "response.output_item.done", output_index: 0 }),
+      ...translator.feed({ type: "response.completed", response: { status: "completed", usage: { input_tokens: 5, output_tokens: 2 } } }),
+    ];
+    const stopIndices = all
+      .filter((e) => e.event === "content_block_stop")
+      .map((e) => e.data.index);
+    assert.deepEqual(stopIndices, [0, 1]);
+  });
 });

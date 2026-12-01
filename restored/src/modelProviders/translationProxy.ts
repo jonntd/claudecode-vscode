@@ -381,12 +381,11 @@ export function createChatCompletionsStreamTranslator(fallbackModel: string): {
     }
   };
 
-  const ensureStart = (chunkModel: unknown, chunkId: unknown, promptTokens: number) => {
+  const ensureStart = (chunkModel: unknown, chunkId: unknown) => {
     if (emittedStart) return;
     emittedStart = true;
     if (typeof chunkId === "string") messageId = chunkId;
     if (typeof chunkModel === "string") model = chunkModel;
-    if (promptTokens > 0 && inputTokens === 0) inputTokens = promptTokens;
     emit("message_start", {
       type: "message_start",
       message: {
@@ -428,8 +427,7 @@ export function createChatCompletionsStreamTranslator(fallbackModel: string): {
         | undefined;
       const delta = (choice?.delta ?? {}) as Record<string, unknown>;
       applyUsage(usage);
-      const promptTokens = Number(usage?.prompt_tokens ?? 0);
-      ensureStart(chunk.model, chunk.id, promptTokens);
+      ensureStart(chunk.model, chunk.id);
 
       if (typeof delta.reasoning_content === "string" && delta.reasoning_content.length > 0) {
         if (openThinkingBlock === null) {
@@ -508,7 +506,7 @@ export function createChatCompletionsStreamTranslator(fallbackModel: string): {
     finish(finalUsage) {
       const emittedFrom = events.length;
       if (!emittedStart) {
-        ensureStart(undefined, undefined, 0);
+        ensureStart(undefined, undefined);
       }
       closeTextBlock();
       closeThinkingBlock();
@@ -574,10 +572,14 @@ export function candidateOpenAiUrls(baseUrl: string, isResponses: boolean): stri
   if (normalized.toLowerCase().endsWith(suffix)) {
     return [normalized];
   }
-  if (/\/v\d+[a-z]*$/i.test(normalized)) {
-    return [`${normalized}${suffix}`];
+  const clean = normalized
+    .replace(/\/v1\/(chat\/completions|responses)$/i, "/v1")
+    .replace(/\/(chat\/completions|responses)$/i, "")
+    .replace(/\/+$/, "");
+  if (/\/v\d+[a-z]*$/i.test(clean)) {
+    return [`${clean}${suffix}`];
   }
-  return [`${normalized}/v1${suffix}`, `${normalized}${suffix}`];
+  return [`${clean}/v1${suffix}`, `${clean}${suffix}`];
 }
 
 export function createTranslationProxy(log: (message: string) => void): Promise<TranslationProxy> {
@@ -722,12 +724,20 @@ async function handleMessagesRequest(
         const status = upstreamRes.statusCode ?? 502;
         if ((status === 404 || status === 405) && attemptIndex + 1 < orderedTargets.length) {
           resolvedUrlCache.delete(cacheKey);
-          upstreamRes.resume();
-          upstreamRes.on("end", () => {
+          let settled = false;
+          const retryNext = () => {
+            if (settled) return;
+            settled = true;
             if (!res.destroyed && !res.writableEnded) {
               dispatchUpstream(attemptIndex + 1);
             }
+          };
+          upstreamRes.on("error", (error) => {
+            log(`上游 ${status} 回退排空失败(${target}): ${String(error)}`);
+            retryNext();
           });
+          upstreamRes.on("end", retryNext);
+          upstreamRes.resume();
           return;
         }
         if (status >= 400) {
@@ -789,6 +799,17 @@ async function handleMessagesRequest(
         const translator = isResponses
           ? createResponsesStreamTranslator("")
           : createChatCompletionsStreamTranslator("");
+        const processSseLine = (line: string) => {
+          if (!line.startsWith("data:")) return;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") return;
+          try {
+            const chunk = JSON.parse(payload) as Record<string, unknown>;
+            for (const event of translator.feed(chunk)) writeSse(res, event);
+          } catch (error) {
+            log(`SSE chunk 解析失败(忽略): ${String(error)}`);
+          }
+        };
         let buffer = "";
         upstreamRes.setEncoding("utf8");
         upstreamRes.on("data", (fragment: string) => {
@@ -799,19 +820,15 @@ async function handleMessagesRequest(
             const line = buffer.slice(0, index).trimEnd();
             buffer = buffer.slice(index + 1);
             index = buffer.indexOf("\n");
-            if (!line.startsWith("data:")) continue;
-            const payload = line.slice(5).trim();
-            if (!payload || payload === "[DONE]") continue;
-            try {
-              const chunk = JSON.parse(payload) as Record<string, unknown>;
-              for (const event of translator.feed(chunk)) writeSse(res, event);
-            } catch (error) {
-              log(`SSE chunk 解析失败(忽略): ${String(error)}`);
-            }
+            processSseLine(line);
           }
         });
         upstreamRes.on("end", () => {
           if (!res.destroyed && !res.writableEnded) {
+            if (buffer.trim().length > 0) {
+              processSseLine(buffer.trimEnd());
+              buffer = "";
+            }
             for (const event of translator.finish()) writeSse(res, event);
             res.end();
           }

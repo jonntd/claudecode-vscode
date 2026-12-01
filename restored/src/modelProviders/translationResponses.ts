@@ -299,8 +299,14 @@ export function createResponsesStreamTranslator(fallbackModel: string): {
   let outputTokens = 0;
   let cacheReadTokens = 0;
   const outputIndexToBlock = new Map<number, number>();
+  const closedBlocks = new Set<number>();
 
   const emit = (event: string, data: Record<string, unknown>) => events.push({ event, data });
+  const emitBlockStop = (index: number) => {
+    if (closedBlocks.has(index)) return;
+    closedBlocks.add(index);
+    emit("content_block_stop", { type: "content_block_stop", index });
+  };
 
   const ensureStart = (response: Record<string, unknown> | undefined) => {
     if (emittedStart) return;
@@ -324,12 +330,12 @@ export function createResponsesStreamTranslator(fallbackModel: string): {
 
   const closeTextBlock = () => {
     if (openTextBlock === null) return;
-    emit("content_block_stop", { type: "content_block_stop", index: openTextBlock });
+    emitBlockStop(openTextBlock);
     openTextBlock = null;
   };
   const closeThinkingBlock = () => {
     if (openThinkingBlock === null) return;
-    emit("content_block_stop", { type: "content_block_stop", index: openThinkingBlock });
+    emitBlockStop(openThinkingBlock);
     openThinkingBlock = null;
   };
   const closeAllOpen = () => {
@@ -354,7 +360,7 @@ export function createResponsesStreamTranslator(fallbackModel: string): {
           const item = event.item as Record<string, unknown> | undefined;
           const outputIndex = typeof event.output_index === "number" ? event.output_index : -1;
           if (item && item.type === "reasoning") {
-            closeTextBlock();
+            closeAllOpen();
             openThinkingBlock = nextBlockIndex++;
             outputIndexToBlock.set(outputIndex, openThinkingBlock);
             emit("content_block_start", {
@@ -438,7 +444,7 @@ export function createResponsesStreamTranslator(fallbackModel: string): {
           const outputIndex = typeof event.output_index === "number" ? event.output_index : -1;
           const blockIndex = outputIndexToBlock.get(outputIndex);
           if (blockIndex !== undefined) {
-            emit("content_block_stop", { type: "content_block_stop", index: blockIndex });
+            emitBlockStop(blockIndex);
             outputIndexToBlock.delete(outputIndex);
             if (openTextBlock === blockIndex) openTextBlock = null;
             if (openThinkingBlock === blockIndex) openThinkingBlock = null;
@@ -449,7 +455,7 @@ export function createResponsesStreamTranslator(fallbackModel: string): {
           ensureStart(response);
           closeAllOpen();
           for (const [, blockIndex] of [...outputIndexToBlock.entries()].sort((a, b) => a[0] - b[0])) {
-            emit("content_block_stop", { type: "content_block_stop", index: blockIndex });
+            emitBlockStop(blockIndex);
           }
           outputIndexToBlock.clear();
           if (response) {
@@ -506,7 +512,7 @@ export function createResponsesStreamTranslator(fallbackModel: string): {
         ensureStart(undefined);
         closeAllOpen();
         for (const [, blockIndex] of [...outputIndexToBlock.entries()].sort((a, b) => a[0] - b[0])) {
-          emit("content_block_stop", { type: "content_block_stop", index: blockIndex });
+          emitBlockStop(blockIndex);
         }
         emit("message_delta", {
           type: "message_delta",

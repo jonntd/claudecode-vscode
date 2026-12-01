@@ -80,23 +80,24 @@ export function sanitizeEnhancedPrompt(raw: string, original: string): string {
 
 /** 构建正确的协议请求端点 URL */
 export function resolveEndpointUrl(cleanBase: string, isAnthropic: boolean): string {
+  const base = cleanBase.trim().replace(/\/+$/, "");
   if (isAnthropic) {
-    if (cleanBase.endsWith("/v1/messages") || cleanBase.endsWith("/messages")) {
-      return cleanBase;
+    if (/\/v1\/messages$/i.test(base) || /\/messages$/i.test(base)) {
+      return base;
     }
-    if (cleanBase.endsWith("/v1")) {
-      return `${cleanBase}/messages`;
+    if (/\/v\d+[a-z]*$/i.test(base)) {
+      return `${base}/messages`;
     }
-    return `${cleanBase}/v1/messages`;
+    return `${base}/v1/messages`;
   }
   // OpenAI compatible (/chat/completions)
-  if (cleanBase.endsWith("/chat/completions")) {
-    return cleanBase;
+  if (/\/chat\/completions$/i.test(base)) {
+    return base;
   }
-  if (cleanBase.endsWith("/v1")) {
-    return `${cleanBase}/chat/completions`;
+  if (/\/v\d+[a-z]*$/i.test(base)) {
+    return `${base}/chat/completions`;
   }
-  return `${cleanBase}/v1/chat/completions`;
+  return `${base}/v1/chat/completions`;
 }
 
 /** 调用 HTTP(S) 请求发起 LLM 补全 */
@@ -243,7 +244,7 @@ export async function enhancePromptText(
         },
       ];
 
-      const cleanBase = upstream.baseUrl.replace(/\/+$/, "");
+      const cleanBase = upstream.baseUrl.trim().replace(/\/+$/, "");
       const apiTypeStr = String(upstream.apiType || "").toLowerCase();
       const isAnthropic = apiTypeStr.includes("anthropic") || cleanBase.includes("anthropic.com");
 

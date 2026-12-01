@@ -13,8 +13,33 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    name: typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: restored/package-lock.json
+
+      - name: Install dependencies
+        working-directory: restored
+        run: npm ci
+
+      - name: TypeScript check (extension & webview)
+        working-directory: restored
+        run: |
+          npx tsc --noEmit -p tsconfig.json
+          npx tsc --noEmit -p webview-src/tsconfig.json
+
   build:
     name: build ${{ matrix.platform }}
+    needs: verify
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -78,6 +103,9 @@ jobs:
           esac
           printf '\n# CI: allow current platform binary only\n!resources/native-binaries/%s/%s\n' \
             "${{ matrix.platform }}" "$BIN" >> .vscodeignore
+          if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
+            printf '!resources/audio-capture/arm64-darwin/audio-capture.node\n' >> .vscodeignore
+          fi
           echo "--- effective .vscodeignore (tail) ---"
           tail -6 .vscodeignore
 
@@ -134,9 +162,14 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" artifacts/*.vsix \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
+            PRERELEASE_FLAG=""
+            case "$GITHUB_REF_NAME" in
+              *-*) PRERELEASE_FLAG="--prerelease" ;;
+            esac
             gh release create "$GITHUB_REF_NAME" \
               --repo "$GITHUB_REPOSITORY" \
               --title "$GITHUB_REF_NAME" \
+              $PRERELEASE_FLAG \
               --generate-notes \
               artifacts/*.vsix
           fi

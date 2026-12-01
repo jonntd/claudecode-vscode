@@ -61,6 +61,13 @@ function installClickRescue(doc: Document): void {
         d.__cdsRowPress = null;
         return;
       }
+      /* 若点击落在行内嵌套的独立交互控件(如归档/删除/重命名图标按钮)上,
+         不接管整行救援,避免被吞时误触发外层切换会话 */
+      const interactive = target.closest("button, [role='button'], a");
+      if (interactive && interactive !== row && row.contains(interactive)) {
+        d.__cdsRowPress = null;
+        return;
+      }
       if ((ev.button ?? 0) !== 0) {
         d.__cdsRowPress = null;
         return;
@@ -85,18 +92,34 @@ function installClickRescue(doc: Document): void {
     true,
   );
   doc.addEventListener(
+    "pointercancel",
+    () => {
+      d.__cdsRowPress = null;
+    },
+    true,
+  );
+  doc.addEventListener(
     "pointerup",
     (ev) => {
       const press = d.__cdsRowPress;
       if (!press || press.clicked) return;
       if (ev.pointerId !== undefined && ev.pointerId !== press.id) return;
       const target = ev.target as Element | null;
-      if (!target || typeof target.closest !== "function") return;
+      if (!target || typeof target.closest !== "function") {
+        d.__cdsRowPress = null;
+        return;
+      }
       const dx = (ev.clientX ?? 0) - press.x;
       const dy = (ev.clientY ?? 0) - press.y;
-      if (dx * dx + dy * dy > 144) return; // 位移 ≥12px 是拖拽/框选意图,不补
+      if (dx * dx + dy * dy > 144) {
+        d.__cdsRowPress = null;
+        return; // 位移 ≥12px 是拖拽/框选意图,不补
+      }
       const landed = target.closest(".sessionItem_OOQiHg");
-      if (!landed) return;
+      if (!landed) {
+        d.__cdsRowPress = null;
+        return;
+      }
       const rowToClick = landed.isConnected
         ? landed
         : press.row.isConnected

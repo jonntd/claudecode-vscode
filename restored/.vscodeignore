@@ -23,6 +23,7 @@ webview/index.pretty.js
 webview/prototype.html
 resources/native-binary/**
 resources/native-binaries/**
+resources/audio-capture/**
 **/*.map
 **/*.ts
 **/*.test.*

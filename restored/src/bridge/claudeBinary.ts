@@ -173,8 +173,23 @@ export function findBundledBinaryPath(context: BinaryResolutionContextLike): str
  */
 export function detectBundledBinarySystem(context: BinaryResolutionContextLike): HostSystemName | undefined {
   const host = hostSystemName();
+  const candidates: string[] = [];
+  const multiDir = context.asAbsolutePath(path.join("resources", "native-binaries"));
+  try {
+    for (const entry of fs.readdirSync(multiDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      for (const binary of ["claude", "claude.exe"]) {
+        candidates.push(path.join(multiDir, entry.name, binary));
+      }
+    }
+  } catch {
+    // 目录不存在时忽略，继续回退检查旧目录
+  }
   for (const binary of ["claude", "claude.exe"]) {
-    const system = readBinaryHeaderSystem(context.asAbsolutePath(path.join("resources", "native-binary", binary)));
+    candidates.push(context.asAbsolutePath(path.join("resources", "native-binary", binary)));
+  }
+  for (const filePath of candidates) {
+    const system = readBinaryHeaderSystem(filePath);
     if (system !== undefined && system !== host) return system;
   }
   return undefined;

@@ -24,6 +24,7 @@ export type ModelhubFetchModelsResult =
 /** 兼容 anthropic / gemini / openai-compatible 三种渠道方言的 `/models` 端点（按顺序尝试）。 */
 export function candidateModelListUrls(baseUrl: string, dialect: string): string[] {
   const clean = baseUrl
+    .trim()
     .replace(/\/+$/, "")
     .replace(/\/v1\/(messages|chat\/completions|responses)$/i, "/v1")
     .replace(/\/(messages|chat\/completions|responses)$/i, "");
