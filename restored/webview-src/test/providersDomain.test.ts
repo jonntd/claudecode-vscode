@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "path";
 import {
   applyProviderRoutingEnv,
+  buildProviderRoutingSettingsJson,
   resolveOwnedOrder,
   parseProviderConfig,
   parseModelConfig,
@@ -128,6 +129,42 @@ describe("providersDomain: routingEnv", () => {
     applyProviderRoutingEnv(env, { ...openai, proxyBaseUrl: "http://127.0.0.1:9/" });
     assert.equal(env.ANTHROPIC_BASE_URL, "http://127.0.0.1:9");
     assert.equal(env.ANTHROPIC_MODEL, "deepseek-chat");
+  });
+
+  test("buildProviderRoutingSettingsJson: 仅在激活路由时生成 --settings 覆盖 JSON", () => {
+    assert.equal(buildProviderRoutingSettingsJson(undefined), undefined);
+
+    const jsonText = buildProviderRoutingSettingsJson({
+      providerId: "p1",
+      modelId: "nv-glm-5.3-flash",
+      apiType: "anthropic-messages",
+      baseUrl: "https://api.example.com/v1/",
+      apiKey: "sk-third",
+      contextWindow: 200000,
+    });
+    assert.ok(jsonText);
+    const parsed = JSON.parse(jsonText) as { env: Record<string, string> };
+    assert.equal(parsed.env.ANTHROPIC_BASE_URL, "https://api.example.com");
+    assert.equal(parsed.env.ANTHROPIC_AUTH_TOKEN, "sk-third");
+    assert.equal(parsed.env.ANTHROPIC_API_KEY, "");
+    assert.equal(parsed.env.ANTHROPIC_MODEL, "nv-glm-5.3-flash");
+    assert.equal(parsed.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "nv-glm-5.3-flash");
+    assert.equal(parsed.env.ANTHROPIC_DEFAULT_SONNET_MODEL, "nv-glm-5.3-flash");
+    assert.equal(parsed.env.ANTHROPIC_DEFAULT_OPUS_MODEL, "nv-glm-5.3-flash");
+    assert.equal(parsed.env.CLAUDE_CODE_SUBAGENT_MODEL, "nv-glm-5.3-flash");
+    assert.equal(parsed.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "200000");
+
+    assert.throws(
+      () =>
+        buildProviderRoutingSettingsJson({
+          providerId: "p2",
+          modelId: "deepseek-chat",
+          apiType: "openai-chat-completions",
+          baseUrl: "https://api.deepseek.com/v1",
+          apiKey: "sk-x",
+        }),
+      /翻译代理/,
+    );
   });
 });
 

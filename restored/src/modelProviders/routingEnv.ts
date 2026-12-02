@@ -20,6 +20,20 @@ export interface ProviderRoutingResolution {
   readonly contextWindow?: number;
 }
 
+function resolveEffectiveBaseUrl(resolution: ProviderRoutingResolution): string {
+  const { apiType, baseUrl, proxyBaseUrl } = resolution;
+  if (apiType === "anthropic-messages") {
+    return normalizeAnthropicBaseUrl(baseUrl);
+  }
+  // openai-* 必须经翻译代理;代理未就绪时 fail-closed(不注入,回退原生端点)并在日志面暴露。
+  if (!proxyBaseUrl) {
+    throw new Error(
+      `Provider 路由失败: ${resolution.providerId} 的 ${apiType} 协议需要本地翻译代理,但代理未就绪`,
+    );
+  }
+  return normalizeBaseUrl(proxyBaseUrl);
+}
+
 /**
  * 就地改写子进程 env:激活供应商路由。resolution 为 undefined 时不动 env(无路由=原生 Anthropic)。
  * 只覆盖三个决定性变量并清理与之冲突的 ANTHROPIC_API_KEY;不动 AWS_STAR、VERTEX、Bedrock 等变量
@@ -30,22 +44,8 @@ export function applyProviderRoutingEnv(
   resolution: ProviderRoutingResolution | undefined,
 ): void {
   if (!resolution) return;
-  const { apiType, baseUrl, apiKey, modelId, proxyBaseUrl } = resolution;
-
-  let effectiveBaseUrl: string;
-  if (apiType === "anthropic-messages") {
-    effectiveBaseUrl = normalizeAnthropicBaseUrl(baseUrl);
-  } else {
-    // openai-* 必须经翻译代理;代理未就绪时 fail-closed(不注入,回退原生端点)并在日志面暴露。
-    if (!proxyBaseUrl) {
-      throw new Error(
-        `Provider 路由失败: ${resolution.providerId} 的 ${apiType} 协议需要本地翻译代理,但代理未就绪`,
-      );
-    }
-    effectiveBaseUrl = normalizeBaseUrl(proxyBaseUrl);
-  }
-
-  env.ANTHROPIC_BASE_URL = effectiveBaseUrl;
+  const { apiKey, modelId } = resolution;
+  env.ANTHROPIC_BASE_URL = resolveEffectiveBaseUrl(resolution);
   const key = apiKey?.trim();
   if (key) {
     // AUTH_TOKEN 走 Authorization: Bearer(第三方 anthropic 兼容网关的主流形态);
@@ -60,6 +60,40 @@ export function applyProviderRoutingEnv(
     env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(resolution.contextWindow);
   }
   env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = "1";
+}
+
+/**
+ * 构造 CLI `--settings <json>` 覆盖载荷(仅激活第三方路由时生成;无路由返回 undefined)。
+ * Claude CLI 启动后会用 `~/.claude/settings.json` 的 `env` 覆盖子进程 `process.env`,
+ * 通过 `--settings` 传入最高优先级 `env` 可在不改动用户官方配置的前提下保证第三方路由生效,
+ * 同时保留 `~/.claude/settings.json` 中的 hooks / plugins / attribution 等其余配置。
+ */
+export function buildProviderRoutingSettingsJson(
+  resolution: ProviderRoutingResolution | undefined,
+): string | undefined {
+  if (!resolution) return undefined;
+  const { apiKey, modelId, contextWindow } = resolution;
+  const env: Record<string, string> = {
+    ANTHROPIC_BASE_URL: resolveEffectiveBaseUrl(resolution),
+    ANTHROPIC_MODEL: modelId,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: modelId,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME: modelId,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: modelId,
+    ANTHROPIC_DEFAULT_SONNET_MODEL_NAME: modelId,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: modelId,
+    ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: modelId,
+    CLAUDE_CODE_SUBAGENT_MODEL: modelId,
+    CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
+  };
+  const key = apiKey?.trim();
+  if (key) {
+    env.ANTHROPIC_AUTH_TOKEN = key;
+    env.ANTHROPIC_API_KEY = "";
+  }
+  if (typeof contextWindow === "number" && contextWindow > 0) {
+    env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(contextWindow);
+  }
+  return JSON.stringify({ env });
 }
 
 /** 宽容归一:去尾斜杠。 */

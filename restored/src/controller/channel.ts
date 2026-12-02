@@ -91,6 +91,7 @@ import {
 import {
   applyActiveProviderRoutingEnv,
   getActiveProviderModelIdSync,
+  getActiveProviderSettingsJsonSync,
 } from "../modelProviders/runtime";
 import {
   buildCliCommand,
@@ -1658,10 +1659,16 @@ export class ConversationChannel extends BridgeBase {
       },
       mcpServers,
     };
-    // 有意添加(非原版):激活自定义供应商时,spawn 的 --model 以路由模型为准——
-    // 面板/设置里的 model(settings.json 或 launch 参数)来自原生模型清单,会压过 ANTHROPIC_MODEL env。
+    // 有意添加(非原版):激活自定义供应商时,spawn 的 --model 与 --settings 以路由模型为准——
+    // 面板/设置里的 model(settings.json 或 launch 参数)会压过 ANTHROPIC_MODEL env,
+    // 且 ~/.claude/settings.json 的 env 段也会覆盖子进程 env;此处仅在激活第三方路由时注入,
+    // 未激活路由时零改动,保证官方 ~/.claude/settings.json 照常生效。
     const routedModel = getActiveProviderModelIdSync(this);
     if (routedModel) options.model = routedModel;
+    const routedSettingsJson = getActiveProviderSettingsJsonSync(this);
+    if (routedSettingsJson && options.extraArgs) {
+      options.extraArgs.settings = routedSettingsJson;
+    }
     noteSpawnOptions(options);
     const { pathToClaudeCodeExecutable, executableArgs, env: baseEnv } = this.getClaudeBinary();
     const pythonBesideStartCandidate = !skipPythonBesideStart && (readClaudeCodeSetting<boolean>("usePythonEnvironment") ?? true);

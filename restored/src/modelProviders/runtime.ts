@@ -20,6 +20,7 @@ import {
   ModelSelectionFacade,
   StaticZCodeBuiltinProviderConfigSource,
   applyProviderRoutingEnv,
+  buildProviderRoutingSettingsJson,
   type ProviderRoutingResolution,
   type ProviderConfigLayerSnapshot,
   type ProviderSource,
@@ -365,6 +366,18 @@ export function applyActiveProviderRoutingEnv(env: NodeJS.ProcessEnv, sessionKey
 /** 同步读取激活路由的模型 ID(channel.spawnClaude 以之覆盖 --model);会话覆盖优先;无路由返回 undefined。 */
 export function getActiveProviderModelIdSync(sessionKey?: object): string | undefined {
   return runtimeSingleton?.getActiveRoutingSnapshot(sessionKey)?.modelId;
+}
+
+/** 同步生成激活路由的 CLI `--settings` JSON(压过 ~/.claude/settings.json 的 env 覆盖);无路由返回 undefined。 */
+export function getActiveProviderSettingsJsonSync(sessionKey?: object): string | undefined {
+  const routing = runtimeSingleton?.getActiveRoutingSnapshot(sessionKey);
+  if (!routing) return undefined;
+  try {
+    return buildProviderRoutingSettingsJson(routing);
+  } catch (error) {
+    runtimeLogger(`构造路由 --settings 失败,回退默认配置: ${String(error)}`);
+    return undefined;
+  }
 }
 
 /** 通道关闭时清理会话级路由覆盖(供 cliBridgeManager.closeChannel 调用)。 */
