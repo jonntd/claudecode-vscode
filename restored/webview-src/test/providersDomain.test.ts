@@ -92,13 +92,20 @@ describe("providersDomain: routingEnv", () => {
     assert.equal(env.ANTHROPIC_AUTH_TOKEN, "sk-test");
     assert.equal(env.ANTHROPIC_MODEL, "GLM-5.3");
     assert.equal(env.ANTHROPIC_API_KEY, undefined);
-    assert.equal(env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT, "1");
+    // 未给 contextWindow:必须留空,否则 CLI 窗口源从 unknown-model 掉到 auto,本地会话跳过压缩
+    assert.equal(env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT, undefined);
+    assert.equal(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, undefined);
+    assert.equal(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, undefined);
     assert.equal(env.PATH, "/bin");
 
     // contextWindow 正值时注入 CLAUDE_CODE_MAX_CONTEXT_TOKENS
     const envWithWindow: NodeJS.ProcessEnv = {};
     applyProviderRoutingEnv(envWithWindow, { ...routing, contextWindow: 128000 });
     assert.equal(envWithWindow.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "128000");
+    // 显式窗口已钉死 env 源,此时才屏蔽未知模型告警(无副作用)
+    assert.equal(envWithWindow.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT, "1");
+    // 主动压缩窗口 = 窗口 − 32000 输出预留
+    assert.equal(envWithWindow.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "96000");
 
     // anthropic-messages 智能剥离多余的 /v1、/messages、/v1/messages 后缀
     for (const rawUrl of [
@@ -153,6 +160,23 @@ describe("providersDomain: routingEnv", () => {
     assert.equal(parsed.env.ANTHROPIC_DEFAULT_OPUS_MODEL, "nv-glm-5.3-flash");
     assert.equal(parsed.env.CLAUDE_CODE_SUBAGENT_MODEL, "nv-glm-5.3-flash");
     assert.equal(parsed.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "200000");
+    assert.equal(parsed.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "168000");
+    assert.equal(parsed.env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT, "1");
+
+    // 未配置 contextWindow:不得带任何窗口相关键——让 CLI 走 unknown-model 分支按默认 200000 压缩
+    const noWindowText = buildProviderRoutingSettingsJson({
+      providerId: "p1",
+      modelId: "amd-DeepSeek-V4-Flash",
+      apiType: "anthropic-messages",
+      baseUrl: "https://api.example.com",
+      apiKey: "sk-third",
+    });
+    assert.ok(noWindowText);
+    const noWindow = (JSON.parse(noWindowText) as { env: Record<string, string> }).env;
+    assert.equal(noWindow.CLAUDE_CODE_MAX_CONTEXT_TOKENS, undefined);
+    assert.equal(noWindow.CLAUDE_CODE_AUTO_COMPACT_WINDOW, undefined);
+    assert.equal(noWindow.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT, undefined);
+    assert.equal(noWindow.ANTHROPIC_MODEL, "amd-DeepSeek-V4-Flash");
 
     assert.throws(
       () =>

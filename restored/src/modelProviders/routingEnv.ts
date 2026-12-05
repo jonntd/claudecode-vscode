@@ -35,6 +35,21 @@ function resolveEffectiveBaseUrl(resolution: ProviderRoutingResolution): string 
 }
 
 /**
+ * 有意添加:由模型配置窗口推导 CLI 主动自动压缩窗口。
+ * 原理(CLI 2.1.301 二进制实证):resolveAutoCompactWindow 中 CLAUDE_CODE_AUTO_COMPACT_WINDOW 优先级最高
+ * (source:"env",先于 settings/模型默认/未知模型分支),显式源下阈值压缩必触发;
+ * 而 CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1 会把未知模型切回"等 API 报错"的响应式模式
+ * (二进制原文:"restores the previous wait-for-the-API behavior")——第三方网关的 400 话术
+ * (非 Anthropic "prompt is too long")CLI 认不出,响应式模式等于不设防,上下文一路顶穿到 400。
+ * 取值 = 窗口 − 32000(输出预留):CLI 单次请求 max_tokens≈32k,须保证 触发时输入+max_tokens ≤ 窗口。
+ */
+function resolveAutoCompactWindowValue(contextWindow: number): string | undefined {
+  const value = Math.floor(contextWindow - 32000);
+  if (value < 8192) return undefined;
+  return String(Math.min(value, 1000000));
+}
+
+/**
  * 就地改写子进程 env:激活供应商路由。resolution 为 undefined 时不动 env(无路由=原生 Anthropic)。
  * 只覆盖三个决定性变量并清理与之冲突的 ANTHROPIC_API_KEY;不动 AWS_STAR、VERTEX、Bedrock 等变量
  * (对应模式由 CLAUDE_CODE_USE_* 开关驱动,本路由不设开关,残留值无效果)。
@@ -58,8 +73,17 @@ export function applyProviderRoutingEnv(
   // 有意添加:把模型配置的上下文窗口转换为原生 CLI 认识的环境变量,并屏蔽未知模型 200k 警告
   if (typeof resolution.contextWindow === "number" && resolution.contextWindow > 0) {
     env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(resolution.contextWindow);
+    // 有意添加:同时钉死主动自动压缩窗口,让 CLI 在触及窗口前主动 /compact,而不是等网关 400
+    const autoCompactWindow = resolveAutoCompactWindowValue(resolution.contextWindow);
+    if (autoCompactWindow) {
+      env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = autoCompactWindow;
+    }
+    // 仅在显式窗口已钉死(env 源优先级最高)时屏蔽未知模型窗口告警——此时该开关无副作用。
+    // 未给出窗口时必须留空:置 1 会把 CLI 的窗口源从 unknown-model 切到 auto,而 auto 源在
+    // 本地会话被 Vhr() 守卫直接跳过,等于「不压缩、只等网关 400」。留空则回落到 unknown-model
+    // 分支,按默认 200000 窗口正常主动压缩(产品语义:未配置即按 200k 压)。
+    env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = "1";
   }
-  env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = "1";
 }
 
 /**
@@ -83,7 +107,6 @@ export function buildProviderRoutingSettingsJson(
     ANTHROPIC_DEFAULT_OPUS_MODEL: modelId,
     ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: modelId,
     CLAUDE_CODE_SUBAGENT_MODEL: modelId,
-    CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
   };
   const key = apiKey?.trim();
   if (key) {
@@ -92,6 +115,14 @@ export function buildProviderRoutingSettingsJson(
   }
   if (typeof contextWindow === "number" && contextWindow > 0) {
     env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(contextWindow);
+    // 有意添加:与 env 注入同源——CLI 主动自动压缩窗口(优先级最高的 env 源),防上下文顶穿第三方网关上限
+    const autoCompactWindow = resolveAutoCompactWindowValue(contextWindow);
+    if (autoCompactWindow) {
+      env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = autoCompactWindow;
+    }
+    // 同 applyProviderRoutingEnv:显式窗口存在时才屏蔽未知模型告警;缺失时留空,让 CLI 按
+    // unknown-model 分支用默认 200000 窗口压缩,而不是掉进不压缩的 auto 源。
+    env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = "1";
   }
   return JSON.stringify({ env });
 }
