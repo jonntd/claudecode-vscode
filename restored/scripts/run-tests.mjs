@@ -38,6 +38,12 @@ function run(cmd, args, opts = {}) {
   return { code: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
+// ---- 0. doc-lint（测试登记/CSS 一致性/产物新鲜度——原 AGENTS.md 文字规则的机械化）----
+step("doc-lint（测试登记/CSS 一致性/产物新鲜度）", () => {
+  const r = run("node", ["scripts/doc-lint.mjs"]);
+  if (r.code !== 0) throw new Error(r.stdout || "doc-lint 失败");
+});
+
 // ---- 1. 后端 tsc ----
 step("后端 tsc（src/ 0 错误）", () => {
   const r = run("npx", ["tsc", "--noEmit"]);
@@ -135,11 +141,19 @@ step("webview 测试（渲染烟雾 + 协议桥 + 注册表）", () => {
   // maxBuffer 1MB → 16MB：setup 默认宿主桩的 init 应答经 window 广播，entry 合包
   // 下存活连接监听众多 → "No handler for response" 噪声数千行（~800KB+），默认
   // maxBuffer 打满即杀子进程（假红）。
+  const t0 = Date.now();
   const r = run(process.execPath, ["--test", join(ROOT, ".test-bundle.cjs")], { timeout: 300000, maxBuffer: 16 * 1024 * 1024 });
   rmSync(entry, { force: true });
   rmSync(join(ROOT, ".test-bundle.cjs"), { force: true });
     if (r.code !== 0) {
     throw new Error(`node --test 退出码 ${r.code}\n${(r.stdout + r.stderr).slice(-4000)}`);
+  }
+  // 拖尾定时器检查(2026-12-05 消融实验发现):测试全绿但事件循环被未清理的
+  // ~90s 定时器挂住(独立单文件实测 90.46s×3 例)。历史先例:同类拖尾曾把门禁
+  // 预算从 120s 逼到 300s。整包 wall > 180s = 有测试泄漏定时器,红。
+  const wall = Date.now() - t0;
+  if (wall > 180000) {
+    throw new Error(`webview 测试拖尾:整包 ${Math.round(wall / 1000)}s(>180s)——有测试持有未清理的长定时器,逐文件二分定位`);
   }
   process.stdout.write((r.stdout.split("\n").filter((l) => /tests|pass|fail/.test(l)).slice(-8).join("\n")) + "\n");
 });

@@ -2,6 +2,7 @@
 
 > 本文件给在本仓库工作的自动化代理(与人类)提供必需的操作知识:项目地图、自动化测试体系、1:1 修复方法论、构建部署、真机诊断、协作铁律。
 > 长期状态与 40+ 轮事故史:记忆文件 `~/.zcode/cli/memories/projects/anthropic.claude-code-2.1.317-darwin-arm64-fef42e36ce47e133/memory/restoration-project-state.md`(每轮教训都在里面,动手前值得先读)。
+> 可强制执行的规则已机械化,勿凭记忆手工执行:`scripts/doc-lint.mjs`(已挂 run-tests 门禁第 0 步:测试登记/CSS 一致性/产物新鲜度)、`scripts/release.mjs`(构建→部署→预检→VSIX 顺序编排)、`scripts/anchor.mjs`(原版锚点读取)、`webview-src/test/_TEMPLATE-protocol.ts`(协议测试骨架,复制改名即用)。
 
 ## 1. 项目地图
 
@@ -13,13 +14,13 @@
 | `restored/out/extension.js` | 构建产物:esbuild 打包的宿主 bundle |
 | `restored/webview/index.pretty.js` | 原版 webview 的 prettier 美化版(310,867 行)——**行号锚点权威①**,代码注释里的 `@265866` 类行号指它(`recovered-BMt.test.ts` 依赖) |
 | `restored/webview/index.original.js` | 原版压缩文件备份(`run-tests.mjs` 活类覆盖率门禁依赖) |
-| `restored/webview/index.original.css` | 原版 CSS 备份(`build:webview` 后需同步回 `webview/index.css`) |
+| `restored/webview/index.original.css` | 原版 CSS 备份(release.mjs 构建时自动恢复到 index.css) |
 | `restored/webview/harness.html` + `replay-*.json` | Chrome headless 像素对照与回放资产(见 §4) |
 | 部署目录 | `~/.antigravity-ide/extensions/claude-restored.claude-code-restored-2.1.317/` 与 `~/.trae-cn/extensions/claude-restored.claude-code-restored-2.1.317/`(三件:out/extension.js + webview/index.js + webview/index.css) |
 
 *(注: 2026-11-28 已清理仓库根目录原版对照件 `webview/`、`extension.js`、`resources/`、`docs/`、`.zcode/` 及 `restored/vendor/`、`restored/docs/`、拆包清单，工程本体完全自包含于 `restored/`。)*
 
-**双坐标系注意**:代码注释里的锚点有两种——`@265866` 类**行号**指 pretty.js(index.pretty.js / bundle.pretty.js);`@3457052` 类**字节偏移**指压缩原版(webview/index.js / extension.js,grep -ob 定位)。读原版上下文:压缩文件用 `dd bs=1 skip=偏移 count=N` 或 python3 切片;pretty 文件直接 `sed -n 'N p'`。
+**双坐标系**:代码注释里的锚点有两种——`@265866` 类**行号**指 pretty.js;`@3457052` 类**字节偏移**指压缩原版。读取一律用 `node scripts/anchor.mjs @锚点 [--file 路径] [--bytes] [--context N]`,勿手写 dd/sed。
 
 ## 2. 自动化测试(门禁)
 
@@ -46,23 +47,13 @@
 3. **渲染烟雾/回放**——bundle 级零崩溃防整树卸载类。
 4. **预检 E2E**——真实 CLI 子进程端到端。
 
-### 协议形状测试契约(audit-fixes 模式,照抄即用)
+### 协议形状测试契约
 
-- **harness**:把 `stores.connection.api.postMessage` 替换为捕获数组;响应经 `window.dispatchEvent(new JMessageEvent("message", {data:{type:"from-extension",message:{type:"response",requestId,response}}}))` 回注——jsdom 必须用 jsdom 自带 MessageEvent 构造器(Node 全局的会被拒收)。
-- **通道**:门面经 `sessionQuery/ensureChannel` 会真启动通道(通道 id 动态生成 `st-*`)——断言 `payload.channelId === envelope.channelId`(动态值)而非字面量;或用 `session.__setClaudeChannelId("ch")` 直设后,注意 ensureChannel 见 streams 无此通道仍会新启一个。
-- **时序**:门面 await 边界之后才出站——断言前必须 `await flush()`(setTimeout 0;微任务链与 queueSettingsApply 串行链都在其内落地)。`assert.rejects(() => { call(); read(); respond(); })` 会读不到请求:先 call → flush → read → respond → 再 rejects。
-- **1:1 断言用 JSON.stringify 严格相等**:undefined 键按真实线路丢弃语义(对象属性存在但 undefined 会被 JSON 丢掉,这正是线路形状)。
-- **engine 泄漏**:测试结束 dispose 会话的 `engineSurface`(boot + create 两个),否则 ENGINE_IDLE_TIMEOUT 20s 滞留 node --test 进程 → 门禁 120s 超时假红。
-- **act+createRoot 真挂载**让 React 调度器开 MessageChannel 端口持有事件循环:独立复跑加 `--test-force-exit`;进 entry 清单的测试须保证进程干净退出。
-- **测试 bundle 必须落在仓库根**(restored/ 下):--external:jsdom 时从仓库根 node_modules 解析;落 /tmp 必假红 "Cannot find module 'jsdom'"。
-- **新测试文件注册**:加进 scripts/run-tests.mjs 的 entry 清单(~88 行),否则门禁不跑它。
-- **monaco 测试**(如需):`import "monaco-editor/editor/editor.api.js"`(exports 映射 `./*`→`./esm/vs/*.js`,带 esm/vs 前缀解析失败)+ `basic-languages/monaco.contribution`;jsdom 全局补 HTMLElement/customElements 等后**动态 import**。
+骨架直接复制 `webview-src/test/_TEMPLATE-protocol.ts`(可运行、含全部硬性契约:jsdom 自带 MessageEvent/flush 时序/信封捕获/JSON.stringify 逐字节断言/engineSurface dispose/通道动态 id)。**凡修协议/门面/请求形状,必须在此层补钉死用例**;新测试文件必须登记进 scripts/run-tests.mjs 的 entry 清单(doc-lint gate 0 强制检查,漏登记即红)。红→绿才算钉住(先在缺陷版上跑红)。
 
 ### 已钉死语义索引(回归时先查这里)
 
-- `audit-fixes.test.ts`(50):插件族 10/MCP 族 7/memory 族 5/对话框解包 8/行为分支(showLogin 零出站、startNewConversationTab 读 config.openNewInTab、forkConversation 双分支、rewindCode 无通道抛、忙时 send 的 held 入队且 io_message 仍出站、webview_focused 信封、set_permission_mode userInitiated:true、set_model 整 ModelEntry)/submitFeedback false-true。
-- `bookmark-history.test.ts`(4):书签增删信封(删除省 bookmark 键)、成功 settle 用宿主回传列表、t0 面板信号通知、session_archive_changed/store_changed 推送触发重拉、归档激活会话自动切换。
-- 其余语义钉死见各 `recovered-*.test.ts` / `store-*.test.ts` 头注释(原版锚点都写在里面)。
+已钉死语义以测试文件自身为真值——`audit-fixes.test.ts`(50)/`bookmark-history.test.ts`(4)/其余 `recovered-*.test.ts`/`store-*.test.ts` 头注释都带原版锚点,回归时直接 grep 测试目录,勿信本文档转述。
 
 ## 3. 1:1 修复方法论(闭环)
 
@@ -86,20 +77,9 @@
 
 `restored/webview/harness.html`(480x760 + Dark 主题 258 变量映射 + 伪造宿主喂 real-host-capture.json)+ 参数 `?bundle=ours|orig&norun=1&seed=1&replay=1` + `python3 -m http.server 8765` + Chrome headless `--virtual-time-budget=5000 --user-data-dir=$(mktemp -d)`(冷缓存,subresource 无 buster 会吃陈旧缓存)+ PIL 逐行像素 diff。交互态(弹窗/菜单)用 REA capture_browser_scenario 点击场景截图对照。随机 UI(提示语)先 seed 确定性化。jsdom 的 CSS 是假象——**"UI 样式坏"类问题必须真浏览器对照**。
 
-## 5. 构建与部署(门禁绿之后的收尾;顺序铁律)
+## 5. 构建与部署(门禁绿之后的收尾)
 
-```bash
-cd restored
-node scripts/run-tests.mjs               # ① 门禁先绿(前提:本次改动已按 ②③④ 完成重建,见 ⑤——勿改源后直接跑)
-npm run build:webview                    # ② esbuild → webview/index.js(--loader:.css=empty 不覆盖 CSS)
-cp webview/index.original.css webview/index.css   # ③ CSS 恢复保险
-npm run compile                          # ④ esbuild → out/extension.js
-# ⑤ 重建必须先于门禁运行:门禁内预检(激活预检+E2E)直接执行新构建产物 out/extension.js,不重建则测的是旧包;① 的"门禁先绿"以 ②④ 重建完成为前提(第 39 轮教训)
-D=~/.antigravity-ide/extensions/claude-restored.claude-code-restored-2.1.317
-cp webview/index.js "$D/webview/index.js" && cp webview/index.css "$D/webview/index.css" && cp out/extension.js "$D/out/extension.js"
-EXT_DIR="$D" node scripts/activation-preflight.cjs   # ⑥ 期望 PREFLIGHT/E2E/E2E-PHASE5 三 PASS
-npx vsce package --no-dependencies       # ⑦ VSIX(75 文件 ~6MB)
-```
+**一律用 `node scripts/release.mjs`**(构建→CSS 恢复→编译→部署→预检→VSIX 顺序由脚本结构保证,支持 `--no-deploy`/`--no-vsix`/`--skip-preflight`)——勿手工逐步执行,顺序铁律(重建先于门禁,否则预检拿旧包)已由 doc-lint E3 与脚本结构双重强制。
 
 **部署后必须 reload window**——面板是常驻 JS 上下文,原位换文件不影响已打开的面板;`?v=<摘要>` 缓存击穿保证 reload 后拿到新包。**部署时间 vs 重载时间要对表**:重载早于部署 = 面板仍是旧包(第 41 轮实测踩过)。
 
@@ -124,31 +104,17 @@ npx vsce package --no-dependencies       # ⑦ VSIX(75 文件 ~6MB)
 
 ## 8. 挂账(未还原/待验证,勿当已完成)
 
-- agentMap 药丸视觉验证(数据管道已通,需真机 agents>0 场景)
-- ~~segmented tab 图标~~ 已于第 42 轮核实已实现(SessionList.tsx:3316-3341 已按原体 CFt @306230 逐字节还原,门 authMethod==="claudeai";用户非该登录态=行为等价)
-- ts worker 语义着色(monaco 语法着色已工作,差异仅色质;补 worker 需独立构建入口,暂缓)
-- agent 树/任务管道已通,mainAgentCalls population 管道未通(store.ts:2274 无写入点)
-- ~~context 命令入口注册~~ 2026-11-23 已收口(git `61b3d44`):RIt 簇 @271517-271600 转写 + store registerActions @253101 + ChatArea 原 Z @304293 接线;usage→account-usage、context→ContextUsageDialog(contextOpen);655 绿
-- qse 首跑 onboarding(实验门禁 off,原版同条件不显示=行为等价)
-- ~~引擎深层四处近似~~ 第 44 轮已收口:MessageRow sae/aae 脱敏截断管道(oae/OTt/pLe/TTt 逐字)、DTt 三键+uIn(消伪 Edited by)、kLn.frame xA 真形态、连带 Yw 键入上报族 1:1;数据面待真机插件会话
-- ~~SubagentTranscript NLt/OLE 简化~~ 第 44 轮已收口:NLt 四分类+DEn/NEn 去重+Rp/ca 消息模型最小转写(Le→StoreSignal)、Cae 计数规则+WRt/WLn 增量续接+options 通道;mainSends 喂入已通(mainAgentCalls 管道同步还原)
-- ~~空态提示语 seed 分歧~~ 第 44 轮已收口:根因=store.ts createSession 缺 `await connection.opened`(原体 @200352)→activeSession 提前置位→空态 t=0 挂载→抽签位 4(原版位 14)。修复=store patch1+AppShell flushSync 对+useLayoutEffect 竞态修复;终验抽签位 14/随机 18/18/出站前 15 位与原版逐位一致/三场景像素 0.0000%。教训:微任务级联时序判定需调用栈插桩(harness-debug/proto.html 已入档,收尾清理勿删)
-- ~~spellcheckEnabled 喂入~~ 第 44 轮已收口(store.ts getter 语义 @269944-269947)
-- ~~store.ts 门面四方法~~ 第 44 轮已收口:setSessionUnread/unarchiveSessions/updateSessionSectionCollapseState(写序号竞控)/noteRemoteTabShown
 - agentMap 药丸视觉验证(数据管道已通+mainAgentCalls 已通,需真机 agents>0 场景)
 - ts worker 语义着色(monaco 语法着色已工作,差异仅色质;补 worker 需独立构建入口,暂缓)
-- mainAgentCalls 空数据行为已核=原版空 mainSends 分支逐字;真机帧流population待观测
-- ~~context 命令入口注册~~ 2026-11-23 已收口(git `61b3d44`):RIt 簇 @271517-271600 转写 + store registerActions @253101 + ChatArea 原 Z @304293 接线;usage→account-usage、context→ContextUsageDialog(contextOpen);655 绿
-- qse 首跑 onboarding(实验门禁 off,原版同条件不显示=行为等价)
+- mainAgentCalls 空数据行为已核=原版空 mainSends 分支逐字;真机帧流 population 待观测
 - mdastToHast 对 GFM footnote/definition 节点渲染差异静态不可判(第 43 轮)
 - useSignals→useSyncExternalStore 桥(store.ts)——全信号面 SyncLane flush 的更彻底 1:1;本轮以 AppShell 局部 flushSync 对等效覆盖 boot 场景
 - isAuthenticated 三级派生(i$e/hasSessionView)未对齐——init 响应前渲染主壳而非 AuthScreen(原体闪鉴权屏),挂账
 - XIe 逐帧分类管线消费切换:store rowsFromFrames 已支持 {state,record} 出参,SubagentTranscript 本地 dummy state 可切换删除;d8/ac 早退分支(重型解析族)未移植——病态帧文本场景才可见
-- ~~activateSessionFromServer 三键镜像~~ 2026-11-23 已收口(git `74a1eb5`):YKe @194576-194746 全簇 1:1+adoptPersistedSessionMode/flushSessionModePersist/persistSessionPermissionMode @179598+seedSelectionIfUnset @200390;仍欠 reconcilePersistedSessionMode/confirmCliSessionId/kickOut 机械(消费簇另列);loadFromMessages 等价路径不存在(保留)
-- 消费侧垫片切换(第 44 轮):~~AppShell activateSessionFromServer 已切直调~~(2026-11-23 git `74a1eb5`);余 SessionListPanel ensurePendingInputSignal/applyReportedStateRow 可直调原生;main.tsx 七镜像可直传七面(注意原生版本信号接管)
-- ~~groupTurns 内部 isTurnStart 同型 parentToolUseId 判定~~ 第 45 轮已收口:ChatArea 本地 isTurnStart 按 j$ @188392 同源锚点改真值判定链(空串不挡回合起始),isTurnStart export+audit2-shell ⑨ 用例钉死;锚定过程记录:原版活跃路径回合分组=URt 非 ANT 分支(window.IS_ANT 全库无赋值=恒 falsy,ANT 手风琴 ULn/VRt/HRt 为死代码),日期分隔= Ppe+j$ @304681;B9n 为内容渲染器与分组无关(MessageRow zA 谓词待查项另计)
+- 消费侧垫片切换余量:SessionListPanel ensurePendingInputSignal/applyReportedStateRow 可直调原生;main.tsx 七镜像可直传七面(注意原生版本信号接管)
 - zTt/lRt(引擎 Markdown/Svg 深层)/DUe/ty 占位;bW 的 pEn/n1s 未转写
 - run-tests.mjs 两旋钮(第 44 轮,基础设施):webview 测试节 timeout 120s→300s、maxBuffer 1MB→16MB(patch1 激活拍 wall-clock 增 + setup 默认桩广播应答噪声 ~800KB,均带注释)
+- `recovered-McpAddServerForm.test.ts` 5/17 红从未门禁绿(2026-12-05 doc-lint 抓出)——待修复或退役,暂列 doc-lint RETIRED 豁免
 
 像素基线(第 44 轮收口后,真 Chrome 480x760 冷缓存 virtual-time 5000):**回放 0.0000%/空态 0.0000%/侧栏 0.0000%——三场景像素级完美**;协议基线:出站前 15 位与原版逐位一致,尾部仅 webview_css_health(有意诊断通道)。(2026-11-23 第 46 轮起 UI 中文显示层开启,ours 对原版像素必然全量 diff=有意差异,见 §7.5③)
 
