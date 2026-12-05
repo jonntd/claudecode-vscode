@@ -30,8 +30,6 @@ const problems = [];
   const RETIRED = new Set([
     // 2026-11-16 批次 recovered-*：语义已并入 audit2-* 与 store-* 系列，保留作锚点档案
     ...readdirSync(testDir).filter((f) => /^recovered-/.test(f) && statSync(join(testDir, f)).mtimeMs < Date.now() - 14 * 86400e3),
-    // doc-lint 发现(2026-12-05):未注册运行 5/17 红,从未门禁绿——待修复或退役,见审计报告
-    "recovered-McpAddServerForm.test.ts",
     "store-outputStyle.test.ts",
   ]);
   const missing = testFiles.filter(

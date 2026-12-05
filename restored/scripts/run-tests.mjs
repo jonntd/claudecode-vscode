@@ -99,6 +99,8 @@ step("webview 测试（渲染烟雾 + 协议桥 + 注册表）", () => {
       'import "./permAttrs.test";',
       'import "./bookmark-history.test";',
       'import "./audit-fixes.test";',
+      'import "./recovered-McpAddServerForm.test";', // 2026-12-05 修复导入顺序(setup 先于 react)后首次门禁绿,补登记
+      'import "./store-sessionListShape.test";',
       'import "./round19-ope.test";',
       'import "./round19-external-link.test";',
       'import "./audit2-permission.test";',

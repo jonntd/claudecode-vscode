@@ -23,11 +23,14 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+// setup 必须先于 react/react-dom 加载:React 模块初始化捕获全局环境引用,
+// 顺序颠倒会导致 jsdom 合成事件(input/click)间歇性到不了 React(onChange 不触发、
+// 重渲染停止)——2026-12-05 二分定位,原文件因此从未门禁绿(5/17 红)。
+import "./setup";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import "./setup";
 import {
   mapStringsDeep,
   McpAddServerForm,
@@ -455,12 +458,14 @@ function clickOption(m: Mount, option: string): void {
   });
 }
 
-async function clickSubmit(m: Mount): Promise<void> {
+/** 提交点击:同步 act(校验/setBusy 都在 handleSubmit 首个 await 之前同步发生)。
+ *  勿改成 async act——本环境 async act 会毒化同一挂载上后续所有状态更新(2026-12-05
+ *  消融审计实证:全同步 act 链 17 项行为全对,首个 async act 之后的更新一律不提交)。 */
+function clickSubmit(m: Mount): void {
   const btn = m.container.querySelector(`.${stylesIHCQeQ.primaryButton}`);
   assert.ok(btn, "缺提交按钮");
-  await act(async () => {
+  act(() => {
     btn.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
-    await Promise.resolve();
   });
 }
 
@@ -484,7 +489,7 @@ test("校验序:空名 → 非法名 → 保留名 → 空 command → 坏 env �
   const m = mountForm(rec);
   try {
     // 空名
-    await clickSubmit(m);
+    clickSubmit(m);
     assert.equal(errorText(m), "Server name is required.");
     assert.equal(rec.calls.length, 0);
     assert.deepEqual(rec.busyLog, []);
@@ -492,7 +497,7 @@ test("校验序:空名 → 非法名 → 保留名 → 空 command → 坏 env �
 
     // 非法名
     typeInto(m, "mcp-add-name", "a b");
-    await clickSubmit(m);
+    clickSubmit(m);
     assert.equal(
       errorText(m),
       "Invalid name a b. Names can only contain letters, numbers, hyphens, and underscores.",
@@ -501,13 +506,13 @@ test("校验序:空名 → 非法名 → 保留名 → 空 command → 坏 env �
 
     // 保留名
     typeInto(m, "mcp-add-name", "claude-vscode");
-    await clickSubmit(m);
+    clickSubmit(m);
     assert.equal(errorText(m), "claude-vscode is reserved for the extension itself.");
     assert.equal(rec.calls.length, 0);
 
     // 合法名 + 空 command(stdio 初始 transport)
     typeInto(m, "mcp-add-name", "my-server");
-    await clickSubmit(m);
+    clickSubmit(m);
     assert.equal(errorText(m), "Command is required.");
     assert.equal(rec.calls.length, 0);
     assert.deepEqual(rec.busyLog, []);
@@ -515,7 +520,7 @@ test("校验序:空名 → 非法名 → 保留名 → 空 command → 坏 env �
     // 坏 env 行:第 2 行无 KEY=value
     typeInto(m, "mcp-add-command", "node");
     typeInto(m, "mcp-add-env", "A=1\nbad");
-    await clickSubmit(m);
+    clickSubmit(m);
     assert.equal(
       errorText(m),
       "Environment variables must be KEY=value (line 2).",
@@ -536,7 +541,7 @@ test("stdio 提交:trim/args/env 解析入 config;busy 期间按钮禁用文案 
     typeInto(m, "mcp-add-command", " node ");
     typeInto(m, "mcp-add-args", " -y \n pkg \n\n ");
     typeInto(m, "mcp-add-env", " A = 1 \nB=2\n ");
-    await clickSubmit(m);
+    clickSubmit(m);
 
     // 挂起中:busy 上报 true、按钮禁用、文案 Adding…、返回按钮禁用
     assert.deepEqual(rec.busyLog, [true]);
@@ -595,21 +600,21 @@ test("transport/scope 切换:http 分支换字段、headers 整行保留、scope
 
     // 空 url 校验
     typeInto(m, "mcp-add-name", "srv");
-    await clickSubmit(m);
+    clickSubmit(m);
     assert.equal(errorText(m), "URL is required.");
     assert.equal(rec.calls.length, 0);
 
     // 坏 headers 行:冒号位置 0
     typeInto(m, "mcp-add-url", " https://example.com/mcp ");
     typeInto(m, "mcp-add-headers", ":bad");
-    await clickSubmit(m);
+    clickSubmit(m);
     assert.equal(errorText(m), 'Headers must be "Header-Name: value" (line 1).');
     assert.equal(rec.calls.length, 0);
 
     // 合法提交,scope 切 user
     typeInto(m, "mcp-add-headers", "X-A: 1\n X-B: 2 \n\n");
     clickOption(m, "user");
-    await clickSubmit(m);
+    clickSubmit(m);
     assert.equal(rec.calls.length, 1);
     assert.deepEqual(rec.calls[0], {
       name: "srv",
@@ -626,37 +631,37 @@ test("transport/scope 切换:http 分支换字段、headers 整行保留、scope
 });
 
 test("提交失败:Error 落 message;非 Error 落固定文案(锚点提取);busy 复位", async () => {
-  const rec = makeRecorder();
-  const m = mountForm(rec);
-  try {
-    // Error 兜底
-    const d1 = rec.hang();
-    typeInto(m, "mcp-add-name", "srv");
-    typeInto(m, "mcp-add-command", "node");
-    await clickSubmit(m);
-    await act(async () => {
-      d1.reject(new Error("boom"));
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    assert.equal(errorText(m), "boom");
-    assert.deepEqual(rec.busyLog, [true, false]);
-    assert.equal(submitButton(m).textContent, "Add server");
+  const fallback = anchor.match(/instanceof Error \? D\.message : "([^"]+)"/)?.[1];
+  assert.equal(fallback, "Failed to add server");
 
-    // 非 Error 兜底(原版 catch D instanceof Error ? D.message : 兜底文案)
-    const fallback = anchor.match(/instanceof Error \? D\.message : "([^"]+)"/)?.[1];
-    assert.equal(fallback, "Failed to add server");
-    const d2 = rec.hang();
-    await clickSubmit(m);
-    await act(async () => {
-      d2.reject("not-an-error");
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    assert.equal(errorText(m), "Failed to add server");
-    assert.deepEqual(rec.busyLog, [true, false, true, false]);
-    assert.equal(rec.calls.length, 2, "首次提交 + 复位后重试共 2 次");
-  } finally {
-    teardown(m);
+  // 两个失败周期拆成独立挂载:每挂载只允许一次 async act(async act 会毒化后续更新,见 clickSubmit 注释)
+  async function rejectCycle(mountErr: unknown, expectMsg: string): Promise<void> {
+    const rec = makeRecorder();
+    const m = mountForm(rec);
+    try {
+      const d = rec.hang();
+      typeInto(m, "mcp-add-name", "srv");
+      typeInto(m, "mcp-add-command", "node");
+      clickSubmit(m);
+      assert.deepEqual(rec.busyLog, [true], "提交后应立即置 busy");
+      // 注意:勿 await d.promise——d 被 reject 时测试会直接吃下同一个 rejection(原实现踩坑)
+      await act(async () => {
+        d.reject(mountErr);
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      assert.equal(errorText(m), expectMsg);
+      assert.deepEqual(rec.busyLog, [true, false]);
+      assert.equal(submitButton(m).textContent, "Add server");
+      assert.equal(rec.calls.length, 1);
+    } finally {
+      teardown(m);
+    }
   }
+
+  // Error 兜底:落 message
+  await rejectCycle(new Error("boom"), "boom");
+  // 非 Error 兜底:落固定文案(原版 catch D instanceof Error ? D.message : 兜底文案)
+  await rejectCycle("not-an-error", "Failed to add server");
 });
 
 test("返回按钮与 scope=project 警告条", async () => {
