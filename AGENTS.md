@@ -24,7 +24,7 @@
 
 ## 2. 自动化测试(门禁)
 
-**一条命令跑全部**:`cd restored && node scripts/run-tests.mjs` —— 9 道门禁,当前 **677+ 测试**,exit 0 = 全绿。产物陈旧会让预检测旧包:**改源后先重建(build:webview + compile)再跑门禁**(顺序铁律,见 §5)。
+**一条命令跑全部**:`cd restored && node scripts/run-tests.mjs` —— 9 道门禁,当前 **758+ 测试**(webview 734 + 后端 24),exit 0 = 全绿。产物陈旧会让预检测旧包:**改源后先重建(build:webview + compile)再跑门禁**(顺序铁律,见 §5)。
 
 | # | 门禁 | 覆盖什么 |
 |---|---|---|
@@ -33,10 +33,12 @@
 | 3 | webview 测试(esbuild 打包 → node --test,entry 固定清单见 run-tests.mjs:88 起)| 渲染烟雾/协议桥/注册表/全语义钉死(含 audit-fixes 50 条) |
 | 4 | 运行时烟雾 | 真实 bundle jsdom 启动:CLAUDE_PANEL_STARTED、init 出站、root 存活、无致命错 |
 | 5 | 回放扫描 | 8 种对话形状真实 bundle 回放零崩溃(权限卡/工具卡/子代理/中文富文本…) |
-| 6 | 后端测试 + 产物一致性 | 宿主 schema 纯函数 |
+| 6 | 后端单元测试 + 产物一致性 | `src-tests/*.test.ts` 真实执行(锁文件解析/脱敏/权限规则)+ 测试自身 tsc + 产物字符串断言 |
 | 7 | 激活预检 + E2E + E2E-PHASE5 | 真实 CLI spawn 的 activate/init 握手 + write paths(edit_hook、set_memory_setting 真读写后复原) |
 | 8 | 协议键名对拍 | webview 出站载荷键名 vs 原版(花括号配平截窗,82+ 载荷) |
 | 9 | 活类覆盖率 ≥90% | 组件/方法面被测试触达(1222+/1223) |
+
+**后端测试**(`src-tests/`,2026-12-05 建立):文件名自动发现、执行顺序按名排序,**新增测试无需登记**;单独入口 `node scripts/run-backend-tests.mjs`(含 `src-tests/tsconfig.json` 类型检查),CI 里跑这一条(不依赖 gitignore 的原版参照件)。测试只依赖 `src/` 与 node 内置模块——不要在其中 import `webview-src/` 或读 `index.pretty.js`。
 
 扩展门禁脚本(不在 9 道内,按需跑):`scripts/webview-chrome-crash-gate.cjs`(headless Chrome + 真实 bundle 加载 harness,专杀 jsdom 检不出的真 Chromium 崩溃类——如 WeakMap 键类型校验)、`scripts/smoke-activate.mjs`(mock vscode 三阶段)。
 
@@ -101,6 +103,7 @@
 4. **有意裁剪不当缺陷清除**(清单):麦克风族(xPt/yPt/mPt 占位壳)、远程控制双层禁用、focusTabShowing 恒 false、notifyPanelTeleportAbandoned 无操作、qse onboarding 门控、webview_css_health 诊断通道(原版无,第 22 轮有意添加)、引擎面板骨架占位注释声明。
 5. **有意添加的用户定制功能**(清单,审计轮勿判为缺陷):①`FilesWithChangesBar` 与真实快照 Checkpoint 审阅体系(`components/FilesWithChangesBar.tsx` + 宿主 `src/diff/fileCheckpointReview.ts` / `src/diff/inlineReviewController.ts` + `revert_file_changes`/`accept_file_changes`/`undo_file_review_action`/`redo_file_review_action`/`get_file_review_state`):支持首改前真实文件快照与跨轮累积、`lastAiContent` 逆向补丁保留用户手动修改、Undo/Redo 栈、编辑器内精确增删行高亮与逐块 `✓ 保留此块 / ✕ 撤回此块` CodeLens、底栏自动过滤 `is_error` 失败调用及 12s/busy/手动关闭恢复条(测试 `fileCheckpointReview.test.ts` 已入 entry);②**自定义模型供应商模块**(2026-11-22,移植自 ZCodium `本地 ZCodium 工程`):宿主 `src/modelProviders/`(领域层/路由/翻译代理)+ webview `components/ModelProviderSection/` + connection/store 14 门面方法 + cliBridgeManager 14 dispatch case(providers_list 等,顶层管理面不带通道)+ ChatArea "Customize → Model providers" 入口。**通道注入缝三处(channel.ts,均带"有意添加"注释)**:构造器 1070 种子 env / resolveClaudeBinary spawn env / spawnClaude options.model 路由覆盖;activate/deactivate 生命周期钩子在 extension.ts。移植裁决:zhipu-account OAuth 体系整体移除(zhipu-coding-plan-api-key 数据型保留)、Built-in 预设为随包静态 JSON(builtinProviders.json)、文件锁换进程内写链、翻译代理 openai-responses 方言未实现(TODO 走 chat-completions)。测试:providersDomain/providersProxy/providersUi 三文件已入 run-tests entry。③**UI 中文显示层**(2026-11-23,原版无 i18n,用户定制):`webview-src/i18n/engine.ts`(MutationObserver 兜底的 DOM 显示层翻译;幂等自愈=中文不在键集无重入循环,React 覆写后自动补翻;跳过 pre/code/monaco/textarea/input/contenteditable/[data-engine-markdown])+ `i18n/zh.ts` 词典(1846 键+31 模式,键=英文原文空白折叠+弯引号归一,ZH_PATTERNS 管相对时间/计数/`${$s} to focus…` 模板单节点)+ main.tsx 渲染后 installUiI18n()。**只改 DOM 显示,不碰出站载荷/协议键**(协议基线不受影响);语义测试走组件源码不经 main.tsx(英文原样,断言不受影响);i18n-engine.test.ts 8 用例已入 entry。补词条:短句进 ZH_TEXT,数字/模板单节点进 ZH_PATTERNS;提示词内部模板串有意不收(永不渲染进 DOM)。**像素对照语义变更:第 46 轮起 ours 对原版(英文)三场景像素必然全量 diff=有意差异,勿当回归;需要英文基线时注释掉 main.tsx 的 installUiI18n 调用重建即可。**④**MCP与Hook弹窗极简体验优化**(2026-11-23):`McpDialog` 顶部增加通俗场景导引与 4 大常用 MCP 预设(Fetch/Filesystem/Brave Search/GitHub 一键添加免配命令行);`HooksDialog` 顶部增加自动化场景导引与事件名称中文通俗映射(`PreToolUse`→`🛠️ 工具执行前`等),大幅降低认知复杂度与信息过载感。⑤**黑曜金全局主题**(2026-11-28):`webview-src/obsidian-gold-theme.ts`(`installObsidianGoldTheme` 在 `main.tsx` 注入 `<style id="claude-obsidian-gold-theme">`,用 `!important` 覆盖 `:root, html, body` 的 `--vscode-*` 变量为黑曜石底色 `#0d0e11` + 香槟金 `#c9a24d`/`#d4af37` + 象牙白 `#ece6da`,避免被 `cp index.original.css` 覆盖)。⑥**缓存命中率统计精准化**(2026-11-28):`store.ts` 新增 `usageByMessageId` 对同 `message.id` 流式起始/完成帧去重且在 `loadFromServer` 回放历史 `assistant` 用量;`ComposerStatsRow.tsx` 对非零小比例命中保留 1 位小数(测试 `store-usage-cache.test.tsx` 已入 entry)。
 6. **失败恢复**:配额/网络中断的工作流用 ResumeWorkflowRun 原样续跑(日志回放零成本),不重建;诊断盲区靠 uiChannel 投影(eventData.message/stack 已穿透)。
+7. **单一真身原则(2026-12-05 去重后)**:同一组件/函数只允许一份实现。`components/placeholders.tsx` 是**纯 barrel**(只 re-export,不定义实现),且**禁止 import 组件实现**——ChatComposer 在模块初始化期即绑定其转出的图标/横幅(`const Gy = gy`),反向 import 会形成初始化环、绑定值变 undefined。需要 ChatComposer 的运行时符号(`$y`/`ChatComposer`)请直接 `import ... from "./ChatComposer"`。历史上该文件内联过一份 5,700 行 ChatComposer 陈旧副本,修复只落一边即"改了没用",已在 2026-12-05 删除。
 
 ## 8. 挂账(未还原/待验证,勿当已完成)
 

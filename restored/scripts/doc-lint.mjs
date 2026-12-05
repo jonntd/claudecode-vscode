@@ -127,4 +127,9 @@ if (problems.length > 0) {
   for (const p of problems) console.error("  " + p.replaceAll("\n", "\n  ") + "\n");
   process.exit(1);
 }
-console.log("✅ doc-lint（测试登记/CSS 一致性/产物新鲜度）");
+const skippedStaleness = process.argv.includes("--skip-staleness");
+console.log(
+  skippedStaleness
+    ? "✅ doc-lint（测试登记/CSS 一致性；产物新鲜度已按 --skip-staleness 跳过）"
+    : "✅ doc-lint（测试登记/CSS 一致性/产物新鲜度）",
+);

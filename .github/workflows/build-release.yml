@@ -45,6 +45,12 @@ jobs:
         working-directory: restored
         run: node scripts/doc-lint.mjs --skip-staleness
 
+      # 后端单元测试(src-tests/)只依赖 src/ 与 node 内置模块，不读 gitignore 的
+      # 原版参照件，因此 CI 可跑；本步同时做测试自身类型检查。
+      - name: Backend unit tests (src-tests)
+        working-directory: restored
+        run: node scripts/run-backend-tests.mjs
+
   build:
     name: build ${{ matrix.platform }}
     needs: verify

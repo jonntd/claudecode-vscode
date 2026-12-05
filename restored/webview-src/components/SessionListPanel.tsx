@@ -69,7 +69,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import { SessionList, sessionListStyles } from "./placeholders";
-import { $y } from "./placeholders";
+import { $y } from "./ChatComposer"; // $y 唯一真身（placeholders 已降为纯 barrel，不再定义实现）
 import { TTe, w8, AccountRow, UsageBar, SessionUsageView } from "./recovered/tMt";
 import type { AccountUsageAuthStatus, UsageSessionData } from "./recovered/tMt";
 import { zb } from "./recovered/fPt";

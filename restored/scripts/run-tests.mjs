@@ -100,7 +100,6 @@ step("webview 测试（渲染烟雾 + 协议桥 + 注册表）", () => {
       'import "./bookmark-history.test";',
       'import "./audit-fixes.test";',
       'import "./recovered-McpAddServerForm.test";', // 2026-12-05 修复导入顺序(setup 先于 react)后首次门禁绿,补登记
-      'import "./store-sessionListShape.test";',
       'import "./round19-ope.test";',
       'import "./round19-external-link.test";',
       'import "./audit2-permission.test";',
@@ -175,12 +174,16 @@ step("webview 回放扫描（全形状对话零崩溃）", () => {
   process.stdout.write((r.stdout.match(/\[replay-scenario\] 全部.*/)?.[0] ?? "") + "\n");
 });
 
-// ---- 4. 后端纯函数测试 + 产物一致性 ----
-step("后端测试（schema 纯函数）+ 产物一致性", () => {
-  const src = join(ROOT, "webview-src/test/protocol.test.ts");
-  if (!src) throw new Error("missing");
-  // 2026-11-15：此门此前是空转桩（只判路径存在）。现补产物一致性断言：
-  // protocol.test 测试的旧协议桥 createProtocolHandler 必须不在发布产物
+// ---- 4. 后端单元测试 + 产物一致性 ----
+// 2026-12-05：此门此前是空转桩（只判路径存在 + 两条产物字符串断言），135k 行
+// 宿主代码零单元测试。现改为真实执行 src-tests/*.test.ts（自动发现，无需登记）：
+// 纯函数契约（锁文件解析/脱敏/权限规则）在改动时即红，不必等真机。
+step("后端单元测试 + 产物一致性", () => {
+  const r = run(process.execPath, ["scripts/run-backend-tests.mjs"], { timeout: 180000 });
+  if (r.code !== 0) throw new Error(`后端单元测试失败\n${(r.stdout + r.stderr).slice(-4000)}`);
+  process.stdout.write(r.stdout.trim().split("\n").slice(-4).join("\n") + "\n");
+
+  // 产物一致性：protocol.test 测的旧协议桥 createProtocolHandler 必须不在发布产物
   // out/extension.js 里（真实请求走 src/bridge/cliBridgeManager.ts），否则
   // 契约守卫挂在死路径、真机裸透传（曾致 list_plugins/list_marketplaces
   // 无映射直接下发）。

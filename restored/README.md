@@ -17,6 +17,7 @@
 ```
 restored/
 ├── src/            扩展宿主(会话桥接/权限/diff/模型供应商/CLI 运行时)
+├── src-tests/      宿主单元测试(锁文件解析/脱敏/权限规则;自动发现)
 ├── webview-src/    面板 UI(React,51+ 组件)
 ├── scripts/        测试门禁与预检脚本
 └── resources/      图标与引导资源
@@ -29,7 +30,8 @@ cd restored
 npm install
 npm run compile          # 宿主 → out/extension.js
 npm run build:webview    # 面板 → webview/index.js
-npm run test             # 9 道门禁:tsc 双门控 + 677+ 测试 + 回放烟雾 + 协议对拍 + 活类覆盖率
+npm run test             # 9 道门禁:tsc 双门控 + 758+ 测试 + 回放烟雾 + 协议对拍 + 活类覆盖率
+npm run test:backend     # 仅宿主单元测试(src-tests/,CI 同款)
 ```
 
 ## 运行前提

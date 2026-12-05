@@ -40,3 +40,6 @@ restored/resources/native-binaries/
 .workbuddy-ai/reports/abl-prereg.md
 .workbuddy-ai/reports/agent-text-audit-2026-12-05.md
 .workbuddy-ai/reports/final-gate.log
+
+# 后端测试生成物(自动发现,跑完即删)
+restored/src-tests/.entry.generated.ts

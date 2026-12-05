@@ -97,11 +97,12 @@ const Vt = forwardRef; // Vt @146
 const ni = useLayoutEffect; // ni @164
 const Fle = useImperativeHandle; // Fle @161
 const Fg = useSyncExternalStore; // Fg @176
-import {
-  pushErrorLog as _g,
-  runTracked as xn,
-  useSignals as Dt,
-} from "./placeholders";
+// 直接取自真身模块（不经 ./placeholders 转出）：placeholders 是 barrel，
+// 若其反向 import 本文件会形成模块初始化环，本文件顶层的 `const Gy = gy`
+// 等绑定会拿到 undefined。2026-12-05 去重时一并断开。
+import { announce as _g } from "../announce";
+import { runTracked as xn } from "./recovered/runTracked";
+import { useSignals as Dt } from "../store";
 import type {
   RefusalFallbackNotice,
 } from "./recovered/wPt";

@@ -5906,7 +5906,11 @@ export abstract class CliBridgeManager {
           this.claudeProcesses.set(pid, token);
           this.onClaudeProcessIdKnown?.(pid);
         }
-      });
+      })
+      // 兜底：这是 fire-and-forget 诊断链（token 仅用于防 PID 复用判定），
+      // 任何失败都必须吞掉。2026-12-05 修复：缺此 catch 时，`ps` 不可用
+      // （受限沙箱 EPERM 等）会产生 unhandled rejection 并中断扩展激活流程。
+      .catch(() => undefined);
   }
 
   getClaudeProcesses(): Array<{ pid: number; token: string | undefined }> {

@@ -121,15 +121,25 @@ export function readProcessStartToken(
   if (platform === "linux") return readLinuxProcStartTime(pid);
   const run = overrides.execFile ?? execFile;
   return new Promise((resolve) => {
-    run(
-      "/bin/ps",
-      ["-o", "lstart=", "-p", String(pid)],
-      { cwd: undefined, timeout: 1000, env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, windowsHide: true },
-      (error, stdout) => {
-        const text = typeof stdout === "string" ? stdout.trim() : "";
-        resolve(error === null && text.length > 0 ? text : undefined);
-      },
-    );
+    try {
+      run(
+        "/bin/ps",
+        ["-o", "lstart=", "-p", String(pid)],
+        { cwd: undefined, timeout: 1000, env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, windowsHide: true },
+        (error, stdout) => {
+          const text = typeof stdout === "string" ? stdout.trim() : "";
+          resolve(error === null && text.length > 0 ? text : undefined);
+        },
+      );
+    } catch {
+      // spawn 失败（EPERM/ENOENT/EAGAIN 等）在受限沙箱、硬化内核、
+      // 或 /bin/ps 被移除时同步抛出。本函数的契约是"尽力而为，失败即
+      // undefined"——绝不能让调用方（进程存活判定）因拿不到 token 而崩溃。
+      // 2026-12-05 修复：此前同步抛出会让 Promise 变 rejected，调用链
+      // readOwnProcessToken 无 catch → unhandled rejection（Node 下致命，
+      // 扩展宿主下整条 spawn 处理链中断）。
+      resolve(undefined);
+    }
   });
 }
 
