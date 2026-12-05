@@ -37,6 +37,14 @@ jobs:
           npx tsc --noEmit -p tsconfig.json
           npx tsc --noEmit -p webview-src/tsconfig.json
 
+      # doc-lint E1/E2 进 CI(--skip-staleness:CI 检出无构建产物,E3 无意义)。
+      # E2 在 CI 自动跳过(index.original.css 被 gitignore,E2 需双文件并存才判)。
+      # 完整测试门(含覆盖率/协议对拍)依赖 gitignored 原版参照件(index.pretty.js/
+      # index.original.js,15+ 测试顶层读取),只能在本地跑:node scripts/run-tests.mjs。
+      - name: doc-lint (test registration & CSS consistency)
+        working-directory: restored
+        run: node scripts/doc-lint.mjs --skip-staleness
+
   build:
     name: build ${{ matrix.platform }}
     needs: verify
