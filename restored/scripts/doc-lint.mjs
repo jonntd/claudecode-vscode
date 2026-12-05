@@ -15,6 +15,20 @@
 
 import { readdirSync, statSync, readFileSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+
+/** 与 git HEAD 版本逐字节相同则不算陈旧(IDE/并发会话无改动触碰 mtime 的误报防护;
+ *  内容真有差异的源文件仍判陈旧)。git 不可用或文件未跟踪时保守按 mtime 判。 */
+function identicalToHead(relPath, absPath) {
+  try {
+    const head = execFileSync("git", ["show", `HEAD:restored/${relPath}`], { encoding: "buffer", cwd: ROOT });
+    return createHash("sha256").update(readFileSync(absPath)).digest("hex")
+      === createHash("sha256").update(head).digest("hex");
+  } catch {
+    return false;
+  }
+}
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const problems = [];
@@ -79,7 +93,10 @@ if (!process.argv.includes("--skip-staleness")) {
     for (const dir of srcDirs) {
       walk(join(ROOT, dir), (p) => {
         if (exclude(p)) return;
-        if (statSync(p).mtimeMs > bundleMtime) newer.push(relative(ROOT, p));
+        if (statSync(p).mtimeMs > bundleMtime) {
+          const rel = relative(ROOT, p);
+          if (!identicalToHead(rel, p)) newer.push(rel);
+        }
       });
     }
     if (newer.length > 0) {
