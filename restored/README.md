@@ -30,7 +30,7 @@ cd restored
 npm install
 npm run compile          # 宿主 → out/extension.js
 npm run build:webview    # 面板 → webview/index.js
-npm run test             # 9 道门禁:tsc 双门控 + 758+ 测试 + 回放烟雾 + 协议对拍 + 活类覆盖率
+npm run test             # 全部门禁（清单以运行时输出为准：tsc 双门控 + 前后端测试 + 回放/协议/覆盖率）
 npm run test:backend     # 仅宿主单元测试(src-tests/,CI 同款)
 ```
 
@@ -41,5 +41,7 @@ npm run test:backend     # 仅宿主单元测试(src-tests/,CI 同款)
 
 ## 说明
 
+- 维护者/智能体的判断性知识（缺陷分类学、转写陷阱、有意差异口径）见 `docs/agent-playbook.md`——按需阅读，不自动注入上下文
+- 机械规则由 `scripts/doc-lint.mjs`（E1–E8）与 `scripts/release.mjs` 强制执行，不在文档里转述
 - 本项目代码为独立重写,采用 MIT 许可;仓库不含任何原始二进制或原始代码文件
 - `resources/` 下的图标与引导配图供界面展示使用,相关权利归其原作者所有

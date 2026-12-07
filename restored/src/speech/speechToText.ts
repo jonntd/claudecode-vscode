@@ -417,11 +417,14 @@ export async function awaitMicPermission(
   if (status !== 0) return;
   if (!backend.startRecording(() => {}, () => {})) return;
   const deadline = Date.now() + 30000;
-  while (status === 0 && Date.now() < deadline && !signal?.aborted) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    status = backend.microphoneAuthorizationStatus();
+  try {
+    while (status === 0 && Date.now() < deadline && !signal?.aborted) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      status = backend.microphoneAuthorizationStatus();
+    }
+  } finally {
+    backend.stopRecording();
   }
-  backend.stopRecording();
   if (signal?.aborted) return;
   if (status !== 3) {
     throw Error(

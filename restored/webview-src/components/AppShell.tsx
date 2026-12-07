@@ -411,9 +411,25 @@ export function AppShell({ sessions, context }: AppShellProps) {
    *    deps [messages.value, isOnboardingEnabled.value, Ur]；ChatArea 按会话
    *    internalId 重挂 → 游标归零。AppShell 原版无此 effect，此前误挂已删）。 ── */
 
-  // teleportError → 全局错误 sink（去抖上报）
+  // teleportError → 全局错误 sink（去抖上报）。
+  // 原体 xn 依赖信号实现 SourceNode 协议而 StoreSignal 无该协议，故改用直接 subscribe +
+  // useRef 跨重跑持久化 reporter 实例，避免每次重建 reporter 把新错误吞成"基线"。
+  const teleportErrorReporterRef = useRef<ReturnType<typeof createErrorReporter> | null>(null);
   useEffect(() => {
-    const reportError = createErrorReporter(pushErrorLog);
+    if (!teleportErrorReporterRef.current) {
+      teleportErrorReporterRef.current = createErrorReporter(pushErrorLog);
+    }
+    const reportError = teleportErrorReporterRef.current;
+    const sig = sessions.teleportError as unknown as {
+      value: unknown;
+      subscribe?: (fn: () => void) => () => void;
+    };
+    if (typeof sig.subscribe === "function") {
+      reportError(sig.value);
+      return sig.subscribe(() => {
+        reportError(sig.value);
+      });
+    }
     return runTracked(() => {
       reportError(sessions.teleportError.value);
     });

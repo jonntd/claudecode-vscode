@@ -412,7 +412,10 @@ function XOn({
       {e.map((c) => {
         const d = VRe(c, i);
         const u = (
+          // 原体 @303122-303149 按钮自身带 key。缺了它,未命中 skill 的分支(!d)直接返回
+          // 无 key 元素 → 列表按索引复用,过滤词变化时 DOM 跨命令错位。
           <button
+            key={c.id}
             type="button"
             className={bf.commandItem}
             onClick={() => n(c)}

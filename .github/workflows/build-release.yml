@@ -82,8 +82,13 @@ jobs:
         id: version
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
+          BIN_VERSION="$(node -p "require('./restored/package.json').claudeBinaryVersion || ''")"
+          if [ -z "$BIN_VERSION" ]; then
+            BIN_VERSION="${VERSION%%[-+]*}"
+          fi
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Tag: $GITHUB_REF_NAME → version: $VERSION"
+          echo "binary=$BIN_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Tag: $GITHUB_REF_NAME → version: $VERSION (claude binary: $BIN_VERSION)"
 
       - name: Sync package.json version to tag
         working-directory: restored
@@ -95,7 +100,7 @@ jobs:
 
       - name: Fetch Claude native binary (${{ matrix.platform }})
         working-directory: restored
-        run: node scripts/fetch-binary.mjs --version "${{ steps.version.outputs.value }}" --platform "${{ matrix.platform }}"
+        run: node scripts/fetch-binary.mjs --version "${{ steps.version.outputs.binary }}" --platform "${{ matrix.platform }}"
 
       - name: Build bundles
         working-directory: restored

@@ -456,13 +456,15 @@ export function delayWithAbortLocal(ms: number, signal?: AbortSignal, options?: 
 /** `sUe`：与超时竞速（超时返回 undefined） */
 function raceWithTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   let cancel = () => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<undefined>((resolve) => {
     cancel = () => resolve(undefined);
-    const timer = setTimeout(() => cancel(), ms);
+    timer = setTimeout(() => cancel(), ms);
     timer.unref?.();
   });
   return Promise.race([promise, timeout]).finally(() => {
-    clearTimeout(undefined as never);
+    if (timer !== undefined) clearTimeout(timer);
+    cancel();
   }) as Promise<T | undefined>;
 }
 
@@ -983,19 +985,29 @@ export class Query {
     try {
       for await (const message of this.transport.readMessages()) {
         if (message.type === "control_response") {
-          const response = message.response as { request_id: string } | undefined;
-          const pending = this.pendingControlResponses.get(response!.request_id);
+          const response = message.response as { request_id?: string } | undefined;
+          // 字段级畸形零容忍会把单帧坏数据放大成整条会话拆毁(外层 catch 走 inputStream.error
+          // + cleanup,所有 pending 请求被 reject)。传输层对非 JSON 行是主动跳过的,
+          // 这里对缺字段/缺 request_id 的帧同样跳过并留痕,不拆会话。
+          const requestId = response?.request_id;
+          if (typeof requestId !== "string" || requestId.length === 0) {
+            console.warn("Skipping malformed control_response: missing request_id");
+            continue;
+          }
+          const pending = this.pendingControlResponses.get(requestId);
           if (pending) pending.handler(response as Record<string, unknown>);
           else {
             if (this.unmatchedControlResponses.size >= Query.UNMATCHED_CONTROL_RESPONSES_MAX) {
               const oldest = this.unmatchedControlResponses.keys().next().value;
               if (oldest !== undefined) this.unmatchedControlResponses.delete(oldest);
             }
-            this.unmatchedControlResponses.set(response!.request_id, response as Record<string, unknown>);
+            this.unmatchedControlResponses.set(requestId, response as Record<string, unknown>);
           }
           continue;
         } else if (message.type === "control_request") {
-          this.handleControlRequest(message as never);
+          void this.handleControlRequest(message as never).catch((err) => {
+            debugLog(`[Query.handleControlRequest] Unhandled error: ${err instanceof Error ? err.message : String(err)}`);
+          });
           continue;
         } else if (message.type === "control_cancel_request") {
           this.handleControlCancelRequest(message as never);
@@ -1028,10 +1040,12 @@ export class Query {
           const errorText = message.is_error
             ? message.subtype === "success"
               ? (message.result as string | undefined)
-              : (message.errors as string[])
-                  .map((line) => line.trim())
-                  .filter(Boolean)
-                  .join("; ")
+              : Array.isArray(message.errors)
+                ? message.errors
+                    .map((line) => (typeof line === "string" ? line.trim() : String(line ?? "")))
+                    .filter(Boolean)
+                    .join("; ")
+                : undefined
             : undefined;
           this.lastErrorResultText = errorText || undefined;
           this.lastStartupFailureReason =
@@ -1094,7 +1108,11 @@ export class Query {
   }
 
   /** `handleControlRequest`：CLI → 宿主请求（去重/中止/响应回写） */
-  async handleControlRequest(message: { request_id: string; request: Record<string, unknown> & { subtype: string } }): Promise<void> {
+  async handleControlRequest(message: { request_id: string; request?: Record<string, unknown> & { subtype?: string } }): Promise<void> {
+    if (!message.request || typeof message.request.subtype !== "string") {
+      debugLog(`[Query.handleControlRequest] Malformed control_request ${message.request_id} — missing request.subtype`);
+      return;
+    }
     if (this.cleanupPerformed) {
       debugLog(`[Query.handleControlRequest] Request ${message.request_id} (${message.request.subtype}) arrived after close — skipping`);
       return;
@@ -1108,7 +1126,10 @@ export class Query {
     try {
       let frame: string | undefined;
       try {
-        const result = await this.processControlRequest(message, controller.signal);
+        const result = await this.processControlRequest(
+          { request_id: message.request_id, request: message.request as Record<string, unknown> & { subtype: string } },
+          controller.signal,
+        );
         if (this.cleanupPerformed) return;
         if (result === SUPPRESS_RESPONSE) return;
         frame = safeStringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: result } }) + "\n";
@@ -1191,7 +1212,7 @@ export class Query {
       const server = this.sdkMcpServers.get(serverName)?.transport;
       if (!server) throw Error(`SDK MCP server not found: ${serverName}`);
       if (isJsonRpcRequest(request.message)) {
-        return { mcp_response: await this.handleMcpControlRequest(serverName, request as never, server) };
+        return { mcp_response: await this.handleMcpControlRequest(serverName, request as never, server, signal) };
       } else {
         if (server.onmessage) server.onmessage(request.message);
         return { mcp_response: { jsonrpc: "2.0", result: {}, id: 0 } };
@@ -2131,12 +2152,22 @@ export class Query {
   async disconnectSdkMcpServer(name: string): Promise<void> {
     const entry = this.sdkMcpServers.get(name);
     if (entry) {
-      const prefix = `${name}:${MANIFEST_ID_PREFIX}`;
+      // 该服务器名下**所有**在途请求都要 reject,不只是 manifest 捕获前缀:
+      // CLI 已发出的 mcp_message 键为 `${name}:<cli-id>`,只清 manifest 前缀会让它们
+      // 幸存 → CLI 的控制请求永远等不到响应(工具调用挂起至会话结束),且 cancelControllers
+      // 条目滞留、同 id 重试被去重跳过 —— 两条恢复路径全堵死。
+      const serverPrefix = `${name}:`;
       for (const [key, pending] of this.pendingMcpResponses) {
-        if (key.startsWith(prefix)) {
-          this.pendingMcpResponses.delete(key);
-          pending.reject(Error("MCP server was removed during the manifest capture"));
-        }
+        if (!key.startsWith(serverPrefix)) continue;
+        this.pendingMcpResponses.delete(key);
+        const capturing = key.startsWith(`${serverPrefix}${MANIFEST_ID_PREFIX}`);
+        pending.reject(
+          Error(
+            capturing
+              ? "MCP server was removed during the manifest capture"
+              : `MCP server '${name}' was removed while a tool call was in flight`,
+          ),
+        );
       }
       await entry.transport.close();
       if (this.sdkMcpServers.get(name) === entry) this.sdkMcpServers.delete(name);
@@ -2168,7 +2199,12 @@ export class Query {
     });
   }
 
-  handleMcpControlRequest(name: string, message: { server_name: string; message: Record<string, unknown> }, transport: SdkMcpTransport): Promise<Record<string, unknown>> {
+  handleMcpControlRequest(
+    name: string,
+    message: { server_name: string; message: Record<string, unknown> },
+    transport: SdkMcpTransport,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
     const id = "id" in message.message ? (message.message as { id: unknown }).id : null;
     const key = `${name}:${String(id)}`;
     return new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -2183,7 +2219,29 @@ export class Query {
         drop();
         reject(error);
       };
+      // 同 (server_name, id) 重复投递:直接覆盖会让前一个 promise 从表里消失 ——
+      // 连 cleanup 的批量 reject 都够不着,成为永久孤儿。显式让旧的失败。
+      const previous = this.pendingMcpResponses.get(key);
+      if (previous) previous.reject(Error(`Duplicate in-flight MCP request for '${name}'; superseded`));
       this.pendingMcpResponses.set(key, { resolve: settle, reject: fail });
+      // signal 必须消费:control_cancel_request 只 abort controller(handleControlCancelRequest),
+      // mcp 分支不接 signal 的话取消无法解锁 —— 工具 handler 挂起时 CLI 的控制请求
+      // 会一直等到会话结束。与 canUseTool/hook/elicitation 分支的同款处理。
+      if (signal) {
+        if (signal.aborted) {
+          drop();
+          fail(Error(signal.reason || "aborted"));
+          return;
+        }
+        signal.addEventListener(
+          "abort",
+          () => {
+            drop();
+            fail(Error(signal.reason || "aborted"));
+          },
+          { once: true },
+        );
+      }
       if (transport.onmessage) transport.onmessage(message.message);
       else {
         drop();

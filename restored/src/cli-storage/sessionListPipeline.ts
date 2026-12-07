@@ -166,7 +166,7 @@ function sidecarTextKeyOf(filePath: string): unknown | undefined {
   const rel = path.relative(po(), filePath);
   if (rel === "" || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return undefined;
   const segments = rel.split(path.sep);
-  if (segments.length < 3 || segments[2] !== "subagents") return undefined;
+  if (segments.length < 3 || (segments[2] !== "subagents" && segments[2] !== "custom-title.json")) return undefined;
   const key = Mf.sidecar(segments[0]!, segments[1]!, segments.slice(2));
   return Tg(key) === undefined ? key : undefined;
 }
@@ -614,6 +614,7 @@ export interface ListSessionsOptions {
 export async function listSessions(options: ListSessionsOptions | undefined, backendSource: unknown, configDir: string): Promise<SessionRow[]> {
   const rest = yn() ? (backendSource as TranscriptBackendSource | undefined) : undefined;
   const { dir, limit, offset, includeWorktrees, includeProgrammatic } = options ?? {};
+  if (limit !== undefined && limit <= 0) return [];
   const offsetValue = offset ?? 0;
   const includeProgrammaticValue = includeProgrammatic ?? true;
   const paged = (limit !== undefined && limit > 0) || offsetValue > 0;

@@ -142,6 +142,7 @@ export const envDsl = {
   /** names：逗号分隔名称集合（去空白、去重、至多 maxCount 个），空集 → undefined。 */
   names: (maxCount: number): EnvValueParser<readonly string[]> =>
     makeEnvParser((raw) => {
+      if (maxCount <= 0) return undefined;
       const collected = new Set<string>();
       for (const part of raw?.split(",") ?? []) {
         const name = part.trim();

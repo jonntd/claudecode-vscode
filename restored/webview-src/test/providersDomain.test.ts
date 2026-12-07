@@ -359,6 +359,14 @@ describe("providersDomain: ProviderHostRuntime 全链", () => {
     assert.equal(resolveEndpointUrl("https://api.openai.com/v1", false), "https://api.openai.com/v1/chat/completions");
     assert.equal(resolveEndpointUrl("https://api.openai.com/chat/completions", false), "https://api.openai.com/chat/completions");
 
+    // 2b. OpenAI Responses 方言(openai-responses 供应商必须打 /v1/responses,
+    //     走 chat/completions 对只提供 Responses API 的网关必然 404 → 增强静默返回原文)
+    assert.equal(resolveEndpointUrl("https://gw.example.com", false, true), "https://gw.example.com/v1/responses");
+    assert.equal(resolveEndpointUrl("https://gw.example.com/v1", false, true), "https://gw.example.com/v1/responses");
+    assert.equal(resolveEndpointUrl("https://gw.example.com/responses", false, true), "https://gw.example.com/responses");
+    // 第三参默认 false → 不传时仍是 chat/completions(不破坏既有调用)
+    assert.equal(resolveEndpointUrl("https://gw.example.com", false), "https://gw.example.com/v1/chat/completions");
+
     // 3. BEGIN/END RESPONSE 标记抽取
     const marked = `思考过程...\n### BEGIN RESPONSE ###\n优化后的清晰提示词\n### END RESPONSE ###\n其他多余文字`;
     assert.equal(extractMarkedResponse(marked), "优化后的清晰提示词");

@@ -31,7 +31,7 @@ export const MCP_SERVER_NAME_ERROR =
   "server names may only contain letters, numbers, hyphens and underscores, and may not be constructor, prototype, __proto__, __defineGetter__, __defineSetter__, __lookupGetter__ or __lookupSetter__";
 
 function isPrototypePolluting(serverName: string): boolean {
-  return serverName in Object.prototype && buildProbeKey(serverName) === null;
+  return serverName in Object.prototype || buildProbeKeyIsNull(serverName);
 }
 
 function buildProbeKey(serverName: string): string {

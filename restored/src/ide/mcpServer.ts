@@ -181,15 +181,21 @@ class WebSocketMcpTransport {
   onerror?: (error: Error) => void;
   onmessage?: (message: unknown) => void;
 
+  private onOpenResolve?: () => void;
+  private onOpenReject?: (error: unknown) => void;
+
   constructor(ws: WebSocketRawLike, private parseJsonRpc: JsonRpcParse) {
     this.ws = ws;
     this.opened = new Promise((resolve, reject) => {
       if (this.ws.readyState === WEBSOCKET_READY_STATE.OPEN) resolve();
       else {
-        this.ws.on("open", () => resolve());
-        this.ws.on("error", (error) => reject(error));
+        this.onOpenResolve = () => resolve();
+        this.onOpenReject = (error) => reject(error);
+        this.ws.on("open", this.onOpenResolve);
+        this.ws.on("error", this.onOpenReject);
       }
     });
+    this.opened.catch(() => {});
     this.ws.on("message", this.onMessageHandler);
     this.ws.on("error", this.onErrorHandler);
     this.ws.on("close", this.onCloseHandler);
@@ -210,6 +216,8 @@ class WebSocketMcpTransport {
 
   private onCloseHandler = (): void => {
     this.onclose?.();
+    if (this.onOpenResolve) this.ws.off("open", this.onOpenResolve);
+    if (this.onOpenReject) this.ws.off("error", this.onOpenReject);
     this.ws.off("message", this.onMessageHandler);
     this.ws.off("error", this.onErrorHandler);
     this.ws.off("close", this.onCloseHandler);

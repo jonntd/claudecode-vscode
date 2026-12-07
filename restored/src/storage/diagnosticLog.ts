@@ -146,11 +146,16 @@ function formatDiagnosticLine(level: string, event: string, data: Record<string,
     data,
     cc_version: MACRO_GLOBAL !== undefined ? MACRO_GLOBAL.VERSION : "unknown",
   };
-  return (
-    safeJsonStringify(line) +
-    `
-`
-  );
+  const serialized =
+    safeJsonStringify(line) ??
+    JSON.stringify({
+      timestamp: line.timestamp,
+      level: line.level,
+      event: line.event,
+      data: { error: "[unserializable diagnostic data]" },
+      cc_version: line.cc_version,
+    });
+  return serialized + "\n";
 }
 
 /** XGt → isDisklessForDiagnostics：诊断上下文内看会话级 diskless，否则看进程级。 */

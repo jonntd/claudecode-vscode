@@ -62,29 +62,37 @@ export class InlineCheckpointReviewController implements vscode.CodeLensProvider
       vscode.commands.registerCommand("claude-vscode.review.acceptHunk", async (fsPath: string, hunkIndex: number) => {
         const text = await this.readCurrentText(fsPath);
         if (text === undefined) return;
-        this.store.acceptHunk(fsPath, text, hunkIndex);
+        const res = this.store.acceptHunk(fsPath, text, hunkIndex);
+        if (!res.success && res.error) void vscode.window?.showWarningMessage?.(res.error);
         this.refreshAll();
       }),
       vscode.commands.registerCommand("claude-vscode.review.rejectHunk", async (fsPath: string, hunkIndex: number) => {
         const text = await this.readCurrentText(fsPath);
         if (text === undefined) return;
-        await this.store.rejectHunk(fsPath, text, hunkIndex);
+        const res = await this.store.rejectHunk(fsPath, text, hunkIndex);
+        if (!res.success && res.error) void vscode.window?.showWarningMessage?.(res.error);
         this.refreshAll();
       }),
       vscode.commands.registerCommand("claude-vscode.review.acceptFile", async (fsPath: string) => {
-        this.store.acceptFiles([fsPath], "保留本文件修改");
+        const res = this.store.acceptFiles([fsPath], "保留本文件修改");
+        if (!res.success && res.error) void vscode.window?.showWarningMessage?.(res.error);
         this.refreshAll();
       }),
       vscode.commands.registerCommand("claude-vscode.review.rejectFile", async (fsPath: string) => {
-        await this.store.revertFiles([fsPath], undefined, "撤回本文件修改");
+        const res = await this.store.revertFiles([fsPath], undefined, "撤回本文件修改");
+        if (res.failedFiles.length > 0 && res.failedFiles[0]?.error) {
+          void vscode.window?.showWarningMessage?.(res.failedFiles[0].error);
+        }
         this.refreshAll();
       }),
       vscode.commands.registerCommand("claude-vscode.review.undo", async () => {
-        await this.store.undo();
+        const res = await this.store.undo();
+        if (!res.success && res.error) void vscode.window?.showWarningMessage?.(res.error);
         this.refreshAll();
       }),
       vscode.commands.registerCommand("claude-vscode.review.redo", async () => {
-        await this.store.redo();
+        const res = await this.store.redo();
+        if (!res.success && res.error) void vscode.window?.showWarningMessage?.(res.error);
         this.refreshAll();
       }),
     );

@@ -601,7 +601,7 @@ export interface ContentBlockProps {
   plainText?: boolean;
   areThinkingBlocksExpanded?: boolean;
   setAreThinkingBlocksExpanded?: (v: boolean) => void;
-  liveThinkingTokenEstimate?: number;
+  liveThinkingTokenEstimate?: { readonly value?: number } | number;
   engineCard?: unknown;
 }
 
@@ -716,7 +716,11 @@ function ContentBlockInner({
         onToggle={setAreThinkingBlocksExpanded}
         isCurrentlyThinking={content.isPartial}
         durationMillis={content.durationMillis as number | null | undefined}
-        liveThinkingTokenEstimate={liveThinkingTokenEstimate as { value?: number } | undefined}
+        liveThinkingTokenEstimate={
+          typeof liveThinkingTokenEstimate === "number"
+            ? { value: liveThinkingTokenEstimate }
+            : liveThinkingTokenEstimate
+        }
       />
     );
   }

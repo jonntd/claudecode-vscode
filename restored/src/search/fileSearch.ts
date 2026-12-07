@@ -450,12 +450,13 @@ export async function gatherExclusions(
   runGit: (args: string[]) => Promise<{ stdout: string; exitCode: number }>,
 ): Promise<AggregatedExclusions> {
   const base: ExclusionSet = { patterns: [], useIgnoreFiles: true };
+  let root: ExclusionSet = base;
   let folderScoped: ExclusionSet | undefined;
   let globalPatterns: string[] = [];
   let globalKept = true;
   let workspacePatterns: string[] = [];
   try {
-    const root = readExcludeSettings(undefined);
+    root = readExcludeSettings(undefined);
     folderScoped = scope ? readExcludeSettings(scope) : undefined;
     const merged = mergeExclusionSets(root, folderScoped);
     const respectGitIgnore = getSetting<boolean>("respectGitIgnore") ?? true;
@@ -474,9 +475,9 @@ export async function gatherExclusions(
   const clean = (values: string[]) => values.filter((value) => typeof value === "string" && value.length > 0);
   const globalClean = clean(globalPatterns);
   const workspaceClean = clean(workspacePatterns);
-  const chosen = pickPatternsOrDefaults(clean(base.patterns.concat(folderScoped ? [] : [])), [...globalClean, ...workspaceClean], DEFAULT_EXCLUDES);
+  const chosen = pickPatternsOrDefaults(clean(root.patterns), [...globalClean, ...workspaceClean], DEFAULT_EXCLUDES);
   const final = mergeExclusionSets(
-    { patterns: chosen, useIgnoreFiles: base.useIgnoreFiles },
+    { patterns: chosen, useIgnoreFiles: root.useIgnoreFiles },
     folderScoped && { patterns: clean(folderScoped.patterns), useIgnoreFiles: folderScoped.useIgnoreFiles },
   );
   return {

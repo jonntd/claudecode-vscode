@@ -171,6 +171,7 @@ import { buildCredentialSafeEnv, buildRestrictedGitEnv, buildSafeGitEnv } from "
 import { atomicWriteFile } from "../git/atomicWrite";
 import { readKeybindingFile, revealInFileManager } from "../schema/keybindings";
 import { parseRepoSlug } from "../git/repoSlug";
+import { countOccurrences } from "../cli-runtime/cliStringUtils";
 import { ModsSurfaceController, type ModsSurfaceDeps } from "../controller/modsSurface";
 import { McpServer } from "../vendor/mcpSdk";
 import zod4 from "../vendor/zod";
@@ -1358,10 +1359,17 @@ export abstract class CliBridgeManager {
       (error) => this.logger.error(`Failed to load settings.json: ${error}`),
     );
     this.syncChatKeybindingsFromDisk();
+    this.checkpointBusyGuard = () => this.hasBusyChannel();
+    getSharedCheckpointReviewStore().setBusyGuard(this.checkpointBusyGuard);
     this.stopFollowingConfigHome = this.deps.followConfigHome(() => this.followMovedConfigHome());
-    this.readFromClient();
+    // 泵循环体外层的流错误(非单条消息错误)也要接住:否则成为未处理拒绝,排障无归因。
+    this.readFromClient().catch((error) => this.logger.error(`Client message pump stopped: ${error}`));
     try {
-      this.deps.sessionStores.load(this.cwd, this.logger);
+      // load 是 async(缺省实现即 async 函数):同步 try/catch 拦不住它的 rejection,
+      // 启动预热失败会成为未处理拒绝且**一条日志都没有**(catch 里的 error 永远打不出来)。
+      void Promise.resolve(this.deps.sessionStores.load(this.cwd, this.logger)).catch((error) => {
+        this.logger.error(`Failed to load sessions at startup: ${error}`);
+      });
     } catch (error) {
       this.logger.error(`Failed to load sessions at startup: ${error}`);
     }
@@ -1377,61 +1385,75 @@ export abstract class CliBridgeManager {
 
   private async readFromClient(): Promise<void> {
     for await (const envelope of this.fromClientStream) {
-      const message = envelope as Record<string, unknown>;
-      switch (message.type) {
-        case "launch_claude":
-          await this.launchClaude(
-            message.channelId as string,
-            message.resume as string | undefined,
-            message.cwd as string | undefined,
-            message.permissionMode as string | undefined,
-            message.thinkingLevel as string | undefined,
-            message.freshStartIfUnresumable === true,
-            message.resumeInterruptedTurn === true,
-            message.waitForHolderToLetGo === true,
-            message.openedHereAnyway === true,
-          );
-          break;
-        case "open_held_session": {
-          const pending = this.pendingChannels.get(message.channelId as string);
-          if (pending?.answerHeldElsewhere) pending.answerHeldElsewhere(true);
-          else if (pending) pending.openHereChosen = true;
-          break;
-        }
-        case "close_channel":
-          this.closeChannel(message.channelId as string, false);
-          break;
-        case "interrupt_claude":
-          this.interruptClaude(message.channelId as string);
-          break;
-        case "start_speech_to_text":
-          this.handleStartSpeechToText(message.channelId as string);
-          break;
-        case "stop_speech_to_text":
-          this.handleStopSpeechToText(message.channelId as string);
-          break;
-        case "io_message":
-          this.transportMessage(message.channelId as string, message.message, message.done, message.timedSend === true);
-          break;
-        case "request":
-          this.handleRequest(message);
-          break;
-        case "response": {
-          const requestId = message.requestId as string;
-          const handler = this.outstandingRequests.get(requestId);
-          if (handler) {
-            const response = message.response as { type?: string; error?: unknown };
-            if (response.type === "error") handler.reject(Error(String(response.error)));
-            else handler.resolve(response);
-          } else this.logger.warn(`No handler for response with requestId: ${requestId}`);
-          break;
-        }
-        case "cancel_request":
-          this.handleCancellation(message.targetRequestId as string);
-          break;
-        default:
-          this.logger.error(`Unknown message: ${String(message)}`);
+      // 泵是唯一的 webview→宿主生命线:循环体任何抛错(畸形信封、缺字段的 response 帧、
+      // launchClaude 拒绝)都会终止 for-await 且无恢复机制 —— 此后所有通道的消息被静默
+      // 丢弃,整个面板桥接瘫痪到 reload。逐条隔离,坏消息只损失自己。
+      try {
+        await this.dispatchClientMessage(envelope);
+      } catch (error) {
+        this.logger.error(`Error processing client message: ${errorSummary(error)}`);
       }
+    }
+  }
+
+  private async dispatchClientMessage(envelope: unknown): Promise<void> {
+    const message = envelope as Record<string, unknown>;
+    switch (message.type) {
+      case "launch_claude":
+        await this.launchClaude(
+          message.channelId as string,
+          message.resume as string | undefined,
+          message.cwd as string | undefined,
+          message.permissionMode as string | undefined,
+          message.thinkingLevel as string | undefined,
+          message.freshStartIfUnresumable === true,
+          message.resumeInterruptedTurn === true,
+          message.waitForHolderToLetGo === true,
+          message.openedHereAnyway === true,
+        );
+        break;
+      case "open_held_session": {
+        const pending = this.pendingChannels.get(message.channelId as string);
+        if (pending?.answerHeldElsewhere) pending.answerHeldElsewhere(true);
+        else if (pending) pending.openHereChosen = true;
+        break;
+      }
+      case "close_channel":
+        this.closeChannel(message.channelId as string, false);
+        break;
+      case "interrupt_claude":
+        this.interruptClaude(message.channelId as string);
+        break;
+      case "start_speech_to_text":
+        this.handleStartSpeechToText(message.channelId as string);
+        break;
+      case "stop_speech_to_text":
+        this.handleStopSpeechToText(message.channelId as string);
+        break;
+      case "io_message":
+        this.transportMessage(message.channelId as string, message.message, message.done, message.timedSend === true);
+        break;
+      case "request":
+        this.handleRequest(message);
+        break;
+      case "response": {
+        const requestId = message.requestId as string;
+        const handler = this.outstandingRequests.get(requestId);
+        if (handler) {
+          const response = message.response as { type?: string; error?: unknown } | undefined;
+          if (!response || typeof response !== "object") {
+            // 缺 response 字段的畸形帧:显式让挂起的请求失败,而不是留着 promise 永不决议。
+            handler.reject(Error("Malformed response from client: missing response payload"));
+          } else if (response.type === "error") handler.reject(Error(String(response.error)));
+          else handler.resolve(response);
+        } else this.logger.warn(`No handler for response with requestId: ${requestId}`);
+        break;
+      }
+      case "cancel_request":
+        this.handleCancellation(message.targetRequestId as string);
+        break;
+      default:
+        this.logger.error(`Unknown message: ${String(message)}`);
     }
   }
 
@@ -2203,7 +2225,7 @@ export abstract class CliBridgeManager {
   async revealFeedbackReport(reportPath: string): Promise<void> {
     const configHome = this.sessionConfigHome();
     const bundlesDir = path.resolve(configHome, "feedback-bundles");
-    if (!path.isAbsolute(reportPath) || !this.memory.pathContains(path.dirname(path.resolve(reportPath)), bundlesDir)) {
+    if (!path.isAbsolute(reportPath) || !this.memory.pathContains(bundlesDir, path.dirname(path.resolve(reportPath)))) {
       throw Error(`The report is on the machine that runs Claude Code, at ${reportPath}; this window can only show ${bundlesDir}.`);
     }
     const roots = await this.workspaceRoots();
@@ -2212,7 +2234,7 @@ export abstract class CliBridgeManager {
     if (displayable.kind === "missing") throw Error(`${bundlesDir} does not exist.`);
     if (process.platform === "win32") {
       const realConfigHome = (await this.memory.configHomeInsideWorkspace(configHome, roots)) ? null : await fsPromises.realpath(configHome).catch(() => configHome);
-      if (realConfigHome === null || !this.memory.pathContains(displayable.path, realConfigHome) || roots.some((root) => this.memory.pathContains(root, displayable.path, { fold: true }))) {
+      if (realConfigHome === null || !this.memory.pathContains(realConfigHome, displayable.path) || roots.some((root) => this.memory.pathContains(root, displayable.path, { fold: true }))) {
         throw Error(
           `On Windows the extension shows the feedback-report folder only under the Claude config home and outside the session's project directory in Explorer; ${displayable.path} is not.`,
         );
@@ -2239,7 +2261,7 @@ export abstract class CliBridgeManager {
       const configHome = this.sessionConfigHome();
       const roots = await this.workspaceRoots();
       const realConfigHome = (await this.memory.configHomeInsideWorkspace(configHome, roots)) ? null : await fsPromises.realpath(configHome).catch(() => configHome);
-      if (realConfigHome === null || !this.memory.pathContains(displayable.path, realConfigHome) || roots.some((root) => this.memory.pathContains(root, displayable.path, { fold: true }))) {
+      if (realConfigHome === null || !this.memory.pathContains(realConfigHome, displayable.path) || roots.some((root) => this.memory.pathContains(root, displayable.path, { fold: true }))) {
         throw Error(
           `On Windows the extension shows only memory folders under the Claude config home and outside the session's project directory in Explorer; ${displayable.path} is not one.`,
         );
@@ -2853,7 +2875,10 @@ export abstract class CliBridgeManager {
                 }
               }
             })
-            .catch(() => {
+            .catch((error) => {
+              // 此前是零日志的空 catch:通道照常建立,但 Chrome 启动连接等收尾被静默跳过,
+              // 排障时无任何线索。失败原因必须留痕。
+              this.logger.error(`Claude Code startup post-init handling failed: ${error}`);
               resolvePid!(0);
               if (this.configResolver?.cancelProbe === undefined) refreshResolverIfCurrent();
               if (resolver) this.releaseConfigResolver(resolver, epoch);
@@ -3494,8 +3519,18 @@ export abstract class CliBridgeManager {
     if (done) stream.done();
   }
 
+  private readonly checkpointBusyGuard: () => boolean;
+
+  hasBusyChannel(): boolean {
+    for (const entry of this.channels.values()) {
+      if (!entry.atRest) return true;
+    }
+    return false;
+  }
+
   async shutdown(): Promise<void> {
     this.shutDown = true;
+    getSharedCheckpointReviewStore().clearBusyGuard(this.checkpointBusyGuard);
     clearTimeout(this.commandsPushTimer);
     this.claimConfigResolver()?.reject(Error("Host shutting down"));
     this.stopFollowingConfigHome();
@@ -3510,6 +3545,11 @@ export abstract class CliBridgeManager {
     }
     this.pendingChannels.clear();
     for (const channelId of [...this.pendingChannelOps.keys()]) this.drainPendingChannelOps(channelId, Error("Host shutting down"));
+    // 在途的 webview→宿主请求(权限卡/对话框等)必须显式失败:否则它们的 promise 永不决议,
+    // webview 侧对应对话框一直转圈。init 清扫路径(见 processRequest 的 case "init")早已这么做,
+    // shutdown 漏了这一步。
+    for (const pending of [...this.outstandingRequests.values()]) pending.reject(Error("Host shutting down"));
+    this.outstandingRequests.clear();
   }
 
   async closeAllChannels(): Promise<void> {
@@ -3517,15 +3557,41 @@ export abstract class CliBridgeManager {
     await Promise.all(channelIds.map((channelId) => this.closeChannel(channelId, false)));
   }
 
-  restartSessionsWhenIdle(exceptQuery?: unknown): void {
+  restartSessionsWhenIdle(exceptQuery?: unknown, skip?: (entry: BridgeChannelEntry) => boolean): void {
     const viaWrapper = this.cliRunsThroughWrapper();
     for (const pending of this.pendingChannels.values()) {
       if (viaWrapper || pending.spawnedPid !== undefined) pending.restartAtTurnBoundary = true;
     }
     for (const [channelId, entry] of this.channels) {
       if (entry.query === exceptQuery) continue;
+      // 有意添加(非原版):调用方可跳过特定会话 —— 见 handleRequest 的供应商切换处,
+      // 会话级路由覆盖的会话不重启(closeChannel 会 clearActiveSessionRouting,重启即丢覆盖)。
+      if (skip?.(entry)) continue;
       if (this.mayRestartNow(entry)) this.closeChannel(channelId, true);
       else entry.restartAtTurnBoundary = true;
+    }
+  }
+
+  /** 立即重连**单个**会话:空闲即关(webview 会重开并重读路由缓存),忙则留到轮次边界。
+   *  与 restartSessionsWhenIdle 同语义,只是不收窄到全部通道。 */
+  private restartSessionChannel(channelId: string): void {
+    const entry = this.channels.get(channelId);
+    if (entry === undefined) return;
+    if (this.mayRestartNow(entry)) void this.closeChannel(channelId, true);
+    else entry.restartAtTurnBoundary = true;
+  }
+
+  /** 该会话是否设了会话级路由覆盖(有覆盖即不应被全局切换的重连清掉)。 */
+  private hasSessionRoutingOverride(entry: BridgeChannelEntry): boolean {
+    try {
+      // 必须走同步访问器:providerSettings().getSessionRouting 是 async 门面(返回 Promise),
+      // 拿它与 null 比较恒为 true → 所有会话被跳过、自动重连彻底失效。
+      const { hasSessionRoutingOverrideSync } = require("../modelProviders/runtime") as typeof import("../modelProviders/runtime");
+      return hasSessionRoutingOverrideSync(entry.query as object);
+    } catch (error) {
+      // fail-open(按无覆盖处理,不挡重连),但失败必须留痕,否则"覆盖会话被重连清掉"无从归因。
+      this.logger.error(`会话路由覆盖探测失败(按无覆盖处理): ${errorSummary(error)}`);
+      return false;
     }
   }
 
@@ -4758,6 +4824,20 @@ export abstract class CliBridgeManager {
       this.abortControllers.set(request.requestId as string, controller);
       const response = await this.processRequest(request, controller.signal);
       this.send({ type: "response", requestId: request.requestId, response });
+      // 有意添加(非原版):全局供应商切换成功后,让空闲会话在 turn 边界自动重连,
+      // 使新路由(端点/模型/key)在下次发消息即生效,无需手动 reload window。
+      // 置于 response 之后避免把切换请求的应答吞掉。
+      // 设了会话级路由覆盖的会话**跳过**:closeChannel 会 clearActiveSessionRouting,
+      // 重启即销毁用户的"仅此会话用这个模型"意图(见 restartSessionsWhenIdle 的 skip 参)。
+      try {
+        const { shouldRestartSessionsAfterRoutingChange } = await import("../modelProviders/routingEnv.js");
+        if (shouldRestartSessionsAfterRoutingChange((request as { type?: unknown }).type)
+            || shouldRestartSessionsAfterRoutingChange((request.request as { type?: unknown } | undefined)?.type)) {
+          this.restartSessionsWhenIdle(undefined, (entry) => this.hasSessionRoutingOverride(entry));
+        }
+      } catch (restartError) {
+        this.logger.warn(`路由切换后自动重连失败(忽略): ${String(restartError)}`);
+      }
     } catch (error) {
       if (error instanceof LoginCancelled) this.logger.log(`Client request ${(request.request as { type?: string }).type} cancelled: ${error.message}`);
       else if (error instanceof RequestNotSent) this.logger.log(`Client request ${(request.request as { type?: string }).type} deferred: ${error.message}`);
@@ -5479,7 +5559,8 @@ export abstract class CliBridgeManager {
         const res = getSharedCheckpointReviewStore().acceptFiles(resolvedPaths, "保留修改");
         return {
           type: "accept_file_changes_response",
-          success: true,
+          success: res.success,
+          ...(res.error ? { error: res.error } : {}),
           canUndo: res.canUndo,
           canRedo: res.canRedo,
           pendingFiles: getSharedCheckpointReviewStore().listPendingFiles(),
@@ -5519,6 +5600,9 @@ export abstract class CliBridgeManager {
         return await this.providerSettings().listProviders();
       case "create_personal_provider": {
         const { templateId, providerName } = request as { templateId?: string; providerName?: string };
+        // 两字段可省略,但省略与类型不符不是一回事:后者会一路漏到 label 生成的 .trim() 上炸成内部错误
+        if (templateId !== undefined && typeof templateId !== "string") throw Error("create_personal_provider: malformed request");
+        if (providerName !== undefined && typeof providerName !== "string") throw Error("create_personal_provider: malformed request");
         return await this.providerSettings().createPersonalProvider({
           ...(templateId === undefined ? {} : { templateId }),
           ...(providerName === undefined ? {} : { providerName }),
@@ -5608,9 +5692,18 @@ export abstract class CliBridgeManager {
           if (typeof selection !== "object" || typeof selection.providerId !== "string" || typeof selection.modelId !== "string")
             throw Error("set_session_provider_routing: malformed request");
         }
-        return await this.withChannel(channelId as string, (entry) =>
+        const result = await this.withChannel(channelId as string, (entry) =>
           this.providerSettings().setSessionRouting(entry.query as object, (selection ?? null) as ModelSelectionWire | null),
         );
+        // 修复(2026-12-06,本轮引入的回归):覆盖存好后必须重连**本会话**,否则运行中的
+        // CLI 仍持 spawn 时的旧 env —— 覆盖只影响新 spawn。而全局切换那条路的 skip
+        // (hasSessionRoutingOverride)正是为保护这里的覆盖而设,于是"同一会话第二次及以后
+        // 选模型"被 skip 挡掉、永远不生效(药丸每次都同时发 set_active_provider +
+        // set_session_provider_routing,第一次能重启是因为那时还没有覆盖)。
+        // 代价:closeChannel 会 clearActiveSessionRouting,刚存的覆盖随通道实例一起失效。
+        // 但药丸在 setActive 之后才发这条,此刻全局激活 == 本次选型,回落全局即得同一模型。
+        if (selection !== null && selection !== undefined) this.restartSessionChannel(channelId as string);
+        return result;
       }
       case "get_session_provider_routing": {
         // 有意添加(非原版):读会话级路由覆盖——webview reload 后重新同步药丸 ✓ 状态
@@ -5652,6 +5745,8 @@ export abstract class CliBridgeManager {
       case "enhance_prompt": {
         // channelId 仅作线上形状兼容收下(会话模型经 model 透传已覆盖会话覆盖场景,无需按通道再查)。
         const { text, model, channelId } = request as { text?: string; model?: string; channelId?: string };
+        if ((text !== undefined && typeof text !== "string") || (model !== undefined && typeof model !== "string"))
+          throw Error("enhance_prompt: malformed request");
         // 修复(2026-11-22):此前读 listProviders() 载荷顶层 providers(实为 {view:{providers},activeSelection},
         // 恒 undefined → 空数组)且字段名全错(view provider 的 baseUrl/apiKey/apiType 在 config.api/access
         // 下,model 键是 modelId 不是 id,m.id.includes 还会 TypeError 被 catch 吞)→ upstreamInfo 恒 null
@@ -6374,7 +6469,10 @@ export abstract class CliBridgeManager {
               const currentContent = fsSync.readFileSync(resolvedPath, "utf8");
               const newStr = String(inputs.new_string);
               const oldStr = String(inputs.old_string);
-              if (newStr.length > 0 && currentContent.includes(newStr)) {
+              // 只有 new_string 在文件里唯一出现时才能安全逆向:String.replace(string,string)
+              // 只换第一处,若该串在文件中多次出现(AI 编辑点之前还有同串),就会把无关的
+              // 前部文本替换掉并写盘。不唯一时交给后续 git checkout 兜底。
+              if (newStr.length > 0 && countOccurrences(currentContent, newStr) === 1) {
                 const updated = currentContent.replace(newStr, oldStr);
                 fsSync.writeFileSync(resolvedPath, updated, "utf8");
                 handledByEditString = true;
@@ -8055,6 +8153,22 @@ function missingDep(name: string): never {
   throw Error(`CliBridgeManager dep "${name}" is not wired; pass it via the deps argument (原版直接调用语义，无独立实现模块)`);
 }
 
+/**
+ * 未转写的工具箱缺省:每个方法调用即抛明确错误。
+ * 此前用 `{} as MemoryFileToolkit` —— 断言把"未接线"伪造成"已实现",消费面
+ * (this.memory.isValidMemoryRow 等)得到 `is not a function` 的 TypeError,
+ * 被 handleRequest 兜成通用 error 应答:用户只见"操作失败",无从判断是功能未接线。
+ * 显式抛出后错误信息直接点名缺失的工具箱,排障一眼可辨。
+ */
+function unwiredToolkit<T extends object>(name: string): T {
+  return new Proxy({} as T, {
+    get(_target, property) {
+      if (property === "then") return undefined;
+      throw Error(`CliBridgeManager toolkit "${name}" is not transcribed; "${String(property)}" has no implementation in this tree`);
+    },
+  });
+}
+
 /** resolveDeps 缺省工厂需要的宿主上下文（原版 Dm 构造器的 this.logger / this.getClaudeBinary） */
 interface ResolveDepsHost {
   logger: CliBridgeManager["logger"];
@@ -8366,8 +8480,8 @@ function resolveDeps(partial: Partial<CliBridgeDeps> = {}, host?: ResolveDepsHos
         ),
     },
     timing,
-    memoryToolkit: partial.memoryToolkit ?? ({} as MemoryFileToolkit),
-    outputStyleToolkit: partial.outputStyleToolkit ?? ({} as OutputStyleToolkit),
+    memoryToolkit: partial.memoryToolkit ?? unwiredToolkit<MemoryFileToolkit>("memoryToolkit"),
+    outputStyleToolkit: partial.outputStyleToolkit ?? unwiredToolkit<OutputStyleToolkit>("outputStyleToolkit"),
     configHomePath,
     configHomeSettled: partial.configHomeSettled ?? (() => true),
     followConfigHome: partial.followConfigHome ?? (() => () => { }),

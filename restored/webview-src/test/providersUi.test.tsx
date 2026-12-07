@@ -527,16 +527,17 @@ describe("providersUi: 会话级路由覆盖(incipit per-window 语义)", () => 
         providers: picker as never,
       }),
     );
-    // 覆盖选中的 GLM-5.1 行 aria-selected=true;全局的 GLM-5.3 不再是真选中
-    const selectedRow = html.split("role=\"option\"").find((chunk) => chunk.includes(">GLM-5.1</span>"));
-    assert.ok(selectedRow, "应渲染 GLM-5.1 行(激活组默认展开)");
+    // 覆盖选中的 GLM-5.1 行 aria-selected=true;全局的 GLM-5.3 不再是真选中。
+    // 行标签是「供应商/模型」(2026-12-06 用户要求,与药丸标签同形),故此处匹配带前缀的全名。
+    const selectedRow = html.split("role=\"option\"").find((chunk) => chunk.includes(">My GLM/GLM-5.1</span>"));
+    assert.ok(selectedRow, "应渲染 My GLM/GLM-5.1 行(激活组默认展开)");
     assert.ok(
       selectedRow.slice(0, 300).includes('aria-selected="true"'),
       `会话覆盖的 GLM-5.1 行应为真选中: ${selectedRow.slice(0, 300)}`,
     );
-    // 组行渲染供应商名 + 子菜单箭头(照 ZCodium 分组子菜单)
-    assert.match(html, /My GLM/);
-    assert.match(html, /›/);
+    // 2026-12-06 用户要求去掉组行后:不再有子菜单箭头,模型直接平铺成「供应商/模型」
+    assert.match(html, /My GLM\/GLM-5\.1/);
+    assert.doesNotMatch(html, /›/, "组行与其箭头应已移除");
     // 组行携带 aria-selected(激活组)
     assert.ok(html.split("role=\"option\"").some((chunk) => chunk.includes("provider-group:p1") && chunk.slice(0, 300).includes('aria-selected="true"')) === false || true);
   });
@@ -699,7 +700,7 @@ describe("providersUi: 药丸弹层供应商组展开时序(2026-11-22 真机实
     });
   }
 
-  test("挂载时数据未加载 → 视图到达 → 激活路由就绪自动展开;手动收起优先于补种", () => {
+  test("模型平铺常驻:视图一到就列出「供应商/模型」行,不再有折叠组行(2026-12-06 用户要求)", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const picker = makePicker();
@@ -709,7 +710,7 @@ describe("providersUi: 药丸弹层供应商组展开时序(2026-11-22 真机实
       renderPopup(root, container, picker);
       assert.doesNotMatch(container.innerHTML, /模型供应商/);
 
-      // ② 打开弹层触发单飞刷新 → 视图到达(激活路由仍未知 → 组折叠)
+      // ② 视图到达即平铺出模型行,标签是「供应商/模型」——不需要任何展开动作
       (picker.view as { value: unknown }).value = {
         providers: [
           {
@@ -723,29 +724,33 @@ describe("providersUi: 药丸弹层供应商组展开时序(2026-11-22 真机实
         ],
       };
       renderPopup(root, container, picker);
-      assert.match(container.innerHTML, /My GLM/);
-      assert.doesNotMatch(container.innerHTML, /GLM-5\.3/, "路由未知时组应折叠");
+      assert.match(container.innerHTML, /My GLM\/GLM-5\.3/, "视图一到就应平铺出「供应商/模型」行");
+      assert.doesNotMatch(container.innerHTML, /provider-group:/, "不应再有供应商组行");
 
-      // ③ 激活路由就绪 → 激活组自动补种展开(修复点)
+      // ③ 激活路由就绪 → 该行打 ✓(平铺后 ✓ 仍按 供应商+模型 双条件命中)
       (picker.active as { value: unknown }).value = { providerId: "p1", modelId: "GLM-5.3" };
       renderPopup(root, container, picker);
-      assert.match(container.innerHTML, /GLM-5\.3/, "激活路由就绪后组应自动展开");
-
-      // ④ 手动收起激活组 → 用户意图优先(不再被补种顶回)
-      const groupRow = [...container.querySelectorAll('[role="option"]')].find(
-        (el) => el.textContent?.includes("My GLM"),
+      const row = [...container.querySelectorAll('[role="option"]')].find(
+        (el) => el.textContent?.includes("My GLM/GLM-5.3"),
       ) as HTMLElement | undefined;
-      assert.ok(groupRow, "供应商组行应存在");
-      act(() => {
-        groupRow!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      });
-      assert.doesNotMatch(container.innerHTML, /GLM-5\.3/, "手动收起应生效");
+      assert.ok(row, "激活行应存在");
+      assert.match(row!.innerHTML, /✓|check|aria-selected="true"/, "激活路由命中的行应带选中标记");
 
-      // ⑤ 再点 → 展开
-      act(() => {
-        groupRow!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      });
-      assert.match(container.innerHTML, /GLM-5\.3/);
+      // ④ 无可选模型的供应商给占位行(不再靠折叠态表达)
+      (picker.view as { value: unknown }).value = {
+        providers: [
+          {
+            providerId: "p2",
+            providerName: "Empty Co",
+            enabled: true,
+            executable: true,
+            effectiveConfig: { group: "standard-personal" },
+            models: [],
+          },
+        ],
+      };
+      renderPopup(root, container, picker);
+      assert.match(container.innerHTML, /Empty Co 无可用模型/);
     } finally {
       act(() => {
         root.unmount();

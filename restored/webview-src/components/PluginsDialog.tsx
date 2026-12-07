@@ -170,7 +170,10 @@ export function Dialog({
 }): React.ReactNode {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const id = useId();
-  const { trapTab } = _5(dialogRef, () => false);
+  // 原体 @272186 传的是聚焦函数本身。此前写死 () => false → overlay 的
+  // entry.initialFocus 恒假,pullFocus("window") 把焦点拉回时落在 role="dialog" 容器上,
+  // 直接敲回车无效(挂载时的初始聚焦不受影响,那个 effect 自己调了 initialFocus)。
+  const { trapTab } = _5(dialogRef, initialFocus);
   // 挂载/按钮变化 → 初始焦点（primary → actions 内首个可用按钮）
   useEffect(() => {
     if (dialogRef.current && (!Loe(dialogRef.current) || Toe_(dialogRef.current) || !Z_())) return;
@@ -1917,8 +1920,8 @@ function OA(
     e,
     `Something went wrong while ${BOt(e)}.`,
     e.kind === "add-marketplace" && !e.fromLink
-      ? "Check the source, then try again, or copy the error to see what happened"
-      : "Try again, or copy the error to see what happened",
+      ? "Check the source, then try again, or copy the error to see what happened."
+      : "Try again, or copy the error to see what happened.",
     n,
   );
 }
@@ -1994,10 +1997,13 @@ function VOt(
 
 // SOn @299822 —— 命令文本空白压缩（保留首尾缩进宽度）
 function SOn(e: string): string {
+  // 原体 @299822-299828 用的是 U+00A0(不换行空格),还原时抄成了 ASCII 空格。
+  // 正则 /^ +| +$| {2,}/g 只匹配 ASCII 空格,填充字符也换成 ASCII 后本函数语义退化为恒等 ——
+  // 它存在的唯一目的(在 HTML 里保住 shell 命令的缩进宽度)完全失效,而容器没有 white-space:pre。
   return e.replace(/^ +| +$| {2,}/g, (t: string, n: number) =>
     n === 0 || n + t.length === e.length
-      ? " ".repeat(t.length)
-      : ` ${" ".repeat(Math.max(0, t.length - 1))}`,
+      ? "\u00a0".repeat(t.length)
+      : ` ${"\u00a0".repeat(Math.max(0, t.length - 1))}`,
   );
 }
 
@@ -2439,6 +2445,9 @@ function AOn(
           ? `A folder or repository needs a .claude-plugin/marketplace.json file. ${r} Copy the error to see why.`
           : "You can remove it from this tab if it has moved. Copy the error to see why.",
         o,
+        // 原体 @300220 是 !0:同组其他失败分支都带 "Copy error",只有这条漏了,
+        // 而文案本身就写着 "Copy the error to see why."
+        true,
       );
     case "manifest_invalid":
       return wa(

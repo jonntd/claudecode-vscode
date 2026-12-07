@@ -469,24 +469,28 @@ class GutterBarRegistry {
     return this.delegate.isLive(thread);
   }
 
-  /** 同步某文档的 bars：新增/更新/移除（按 thread 的当前 label 对账） */
+  private readonly barUris = new Map<string, string>();
+
+  /** 同步某文档的 bars：新增/更新/移除（仅对账当前 uri 所属的 thread） */
   sync(uri: string, document: vscode.TextDocument, bars: Array<{ key: string; startLine: number; lineCount: number; barLine: number }>): void {
-    void uri;
     void document;
     const wanted = new Map(bars.map((bar) => [bar.key, bar]));
     for (const [key, thread] of [...this.bars]) {
+      if (this.barUris.get(key) !== uri) continue;
       const bar = wanted.get(key);
       if (bar) {
         this.delegate.update(thread, bar);
         wanted.delete(key);
       } else {
         this.bars.delete(key);
+        this.barUris.delete(key);
         this.delegate.dispose(thread);
       }
     }
     for (const bar of wanted.values()) {
       const parsedUri = vscode.Uri.parse(uri);
       this.bars.set(bar.key, this.delegate.create(parsedUri, bar));
+      this.barUris.set(bar.key, uri);
     }
   }
 
@@ -494,17 +498,27 @@ class GutterBarRegistry {
     return [...this.bars.keys()];
   }
 
-  clear(key: string): void {
-    const thread = this.bars.get(key);
+  clear(keyOrUri: string): void {
+    const thread = this.bars.get(keyOrUri);
     if (thread) {
-      this.bars.delete(key);
+      this.bars.delete(keyOrUri);
+      this.barUris.delete(keyOrUri);
       this.delegate.dispose(thread);
+      return;
+    }
+    for (const [key, ownerUri] of [...this.barUris]) {
+      if (ownerUri !== keyOrUri) continue;
+      const owned = this.bars.get(key);
+      this.bars.delete(key);
+      this.barUris.delete(key);
+      if (owned) this.delegate.dispose(owned);
     }
   }
 
   clearAll(): void {
     for (const [, thread] of this.bars) this.delegate.dispose(thread);
     this.bars.clear();
+    this.barUris.clear();
   }
 }
 

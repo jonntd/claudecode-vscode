@@ -682,7 +682,7 @@ export function findPrivateKeyBlock(text: string, fromIndex: number): { start: n
   beginRe.lastIndex = fromIndex;
   const begin = beginRe.exec(text);
   if (!begin) return null;
-  endRe.lastIndex = begin.index + begin[0].length + PEM_SEARCH_GAP;
+  endRe.lastIndex = begin.index + begin[0].length;
   const end = endRe.exec(text);
   if (!end) return null;
   return { start: begin.index, end: end.index + end[0].length };

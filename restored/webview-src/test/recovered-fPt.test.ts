@@ -463,6 +463,92 @@ test("fPt:模型 pill 标签 + effort 标签(supportsEffort)@294589-294602", () 
   assert.match(html, /class="modelPillEffort_gGYT1w">High</);
 });
 
+// 有意添加(非原版)回归钉死:会话级覆盖被宿主 clearActiveSessionRouting 清掉后
+// (set_session_provider_routing 存完覆盖即 restartSessionChannel → closeChannel),
+// 药丸标签必须回落全局 active —— 与弹层 ✓ 判定(tPt 内 sessionOverride ?? active)同语义。
+// 否则标签退回裸 modelId,用户选「home/qwen4…」看到的却是无供应商归属的同一串字符
+// (真机 2026-12-06:表现为"切 home 的模型一直跳回系统的同名模型")。
+test("fPt:会话覆盖为 null 时回落全局激活 → pill 标签保留供应商前缀", () => {
+  const html = render(
+    makeProps({
+      session: makeSession({
+        modelSelection: { value: "qwen4-35b-a3b-ud-q4_k_xl" },
+        lastServedModel: { value: "qwen4-35b-a3b-ud-q4_k_xl" },
+      }),
+      modelSelector: {
+        isOpen: false,
+        onToggle() {},
+        onClose() {},
+        onModelSelected() {},
+        providers: {
+          view: {
+            value: {
+              providers: [
+                {
+                  providerId: "new-provider-2",
+                  providerName: "home",
+                  enabled: true,
+                  executable: true,
+                  effectiveConfig: { group: "standard-personal" },
+                  models: [{ modelId: "qwen4-35b-a3b-ud-q4_k_xl", enabled: true, selectable: true }],
+                },
+              ],
+            },
+          },
+          active: { value: { providerId: "new-provider-2", modelId: "qwen4-35b-a3b-ud-q4_k_xl" } },
+          sessionOverride: { value: null },
+          onPick() {},
+        },
+      },
+    }),
+  );
+  assert.match(html, /class="modelPillLabel_gGYT1w">home\/qwen4-35b-a3b-ud-q4_k_xl</);
+});
+
+test("fPt:会话覆盖存在时优先于全局激活 → pill 标签用覆盖的供应商", () => {
+  const html = render(
+    makeProps({
+      session: makeSession({
+        modelSelection: { value: "agnes-2.5-flash" },
+      }),
+      modelSelector: {
+        isOpen: false,
+        onToggle() {},
+        onClose() {},
+        onModelSelected() {},
+        providers: {
+          view: {
+            value: {
+              providers: [
+                {
+                  providerId: "new-provider-2",
+                  providerName: "home",
+                  enabled: true,
+                  executable: true,
+                  effectiveConfig: { group: "standard-personal" },
+                  models: [],
+                },
+                {
+                  providerId: "new-provider",
+                  providerName: "api",
+                  enabled: true,
+                  executable: true,
+                  effectiveConfig: { group: "standard-personal" },
+                  models: [{ modelId: "agnes-2.5-flash", enabled: true, selectable: true }],
+                },
+              ],
+            },
+          },
+          active: { value: { providerId: "new-provider-2", modelId: "qwen4-35b-a3b-ud-q4_k_xl" } },
+          sessionOverride: { value: { providerId: "new-provider", modelId: "agnes-2.5-flash", providerName: "api" } },
+          onPick() {},
+        },
+      },
+    }),
+  );
+  assert.match(html, /class="modelPillLabel_gGYT1w">api\/agnes-2\.5-flash</);
+});
+
 test("fPt:ultracode 激活 → pill 附加 · Ultracode @294598-294600", () => {
   const models: ModelEntry[] = [
     {

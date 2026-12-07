@@ -171,12 +171,17 @@ export const PROBE_FAILURE_TEXT: Record<string, string> = {
 };
 
 /** `vIe`：执行一次更新检查（probe → 存储推进 → 事件上报） */
+const inFlightUpdateChecks = new Set<string>();
+
 export async function runUpdateCheck(plan: UpdateCheckPlan, deps: UpdateCheckDeps): Promise<void> {
   const { store, probe, post, activationError, logger, signal, now } = {
     ...deps,
     timeoutMs: DEFAULT_PROBE_TIMEOUT_MS,
     now: deps.now ?? (() => performance.now()),
   } as UpdateCheckDeps & { timeoutMs: number; now: () => number };
+  const flightKey = `${plan.toVersion}:${plan.attempt}`;
+  if (inFlightUpdateChecks.has(flightKey)) return;
+  inFlightUpdateChecks.add(flightKey);
   try {
     const stored = sanitizeStoredState(store.get(UPDATE_CHECK_KEY));
     // 幂等：目标版本已记录（或同等 attempt 的 pending 已在飞）→ 不重复
@@ -221,5 +226,7 @@ export async function runUpdateCheck(plan: UpdateCheckPlan, deps: UpdateCheckDep
     });
   } catch (error) {
     logger.warn(`extension update check failed: ${error}`);
+  } finally {
+    inFlightUpdateChecks.delete(flightKey);
   }
 }

@@ -9,6 +9,12 @@
  *      （原 §5 第 ③ 步「CSS 恢复保险」——build:webview 后忘 cp 会部署漂移 CSS）。
  *   E3 产物新鲜度：源文件（webview-src 非测试源 / src）任何一处 mtime 晚于对应构建产物
  *      即判陈旧（原 §5「顺序铁律」/§7.1「查在途」——门禁预检会拿旧包测新源）。
+ *   E4 placeholders.tsx 纯 barrel（防双真身与模块初始化环）。
+ *   E5 src-tests 不得依赖 webview-src / gitignore 的原版参照件（CI 会红）。
+ *   E6 文档引用完整性：AGENTS.md / README / 脚本头注释里点名的 scripts/*、webview-src/test/*、
+ *      src-tests/* 必须真实存在（脚本改名/测试删除后散文照旧 = 代理按旧路径乱跑）。
+ *   E7 有意差异登记表：见 src-tests/intentionalDivergences.test.ts（数据 + 断言，取代散文清单）。
+ *   E8 易漂移计数：README / 脚本头注释不得硬编码门禁数或测试总数（数字只能由运行时输出）。
  *
  * 用法：node scripts/doc-lint.mjs [--skip-staleness]
  */
@@ -109,6 +115,21 @@ const problems = [];
   }
 }
 
+// ---- E1b: entry 清单不得指向不存在的文件（反向腐烂：登记了但文件没了 → 整包 esbuild 失败） ----
+{
+  const testDir = join(ROOT, "webview-src/test");
+  const runnerSrc = readFileSync(join(ROOT, "scripts/run-tests.mjs"), "utf8");
+  const registered = [...runnerSrc.matchAll(/import "\.\/([^"]+)";/g)].map((m) => m[1]);
+  const stale = registered.filter(
+    (n) => !existsSync(join(testDir, `${n}.ts`)) && !existsSync(join(testDir, `${n}.tsx`)),
+  );
+  if (stale.length > 0) {
+    problems.push(
+      `E1b run-tests.mjs entry 清单指向不存在的测试文件（整包 esbuild 会失败，一个测试都跑不了）:\n  ${stale.map((n) => `webview-src/test/${n}.ts(x)`).join("\n  ")}`,
+    );
+  }
+}
+
 // ---- E2: index.css 与 index.original.css 逐字节一致 ----
 {
   const css = join(ROOT, "webview/index.css");
@@ -155,6 +176,107 @@ if (!process.argv.includes("--skip-staleness")) {
     if (newer.length > 0) {
       problems.push(
         `E3 ${label} 陈旧——以下源文件比产物新（顺序铁律：先 npm run build:webview / npm run compile 再跑门禁）:\n  ${newer.slice(0, 10).join("\n  ")}${newer.length > 10 ? `\n  …共 ${newer.length} 个` : ""}`
+      );
+    }
+  }
+}
+
+// ---- E4: placeholders.tsx 纯 barrel 守卫（防双真身与 ChatComposer 初始化环） ----
+{
+  const placeholdersPath = join(ROOT, "webview-src/components/placeholders.tsx");
+  if (existsSync(placeholdersPath)) {
+    const src = readFileSync(placeholdersPath, "utf8");
+    const runtimeSrc = src.replace(/export\s+type\s*\{[\s\S]*?\}\s*from\s*["']\.\/ChatComposer["']\s*;?/g, "");
+    if (/from\s+["']\.\/ChatComposer["']/.test(runtimeSrc)) {
+      problems.push("E4 webview-src/components/placeholders.tsx 禁止运行时引用 ./ChatComposer（会形成模块初始化环，请直接 import from './ChatComposer'）");
+    }
+    if (/^\s*export\s+(?:async\s+)?(?:function|class)\s+/m.test(src)) {
+      problems.push("E4 webview-src/components/placeholders.tsx 必须是纯 barrel（禁止在其中定义 function/class 实现，防止双真身）");
+    }
+  }
+}
+
+// ---- E5: src-tests 隔离守卫（CI 不含 webview-src 依赖与 gitignore 原版对照件） ----
+{
+  const srcTestsDir = join(ROOT, "src-tests");
+  if (existsSync(srcTestsDir)) {
+    const offenders = [];
+    for (const f of readdirSync(srcTestsDir).filter((n) => /\.test\.ts$/.test(n))) {
+      const content = readFileSync(join(srcTestsDir, f), "utf8");
+      // 只禁止真实依赖：import/require webview-src 模块（会拉进 React/DOM 依赖），
+      // 或读取 gitignore 的原版参照件（CI 检出里不存在）。
+      // 注意：数据字符串里出现 "webview-src/xxx.tsx"（如登记表校验路径存在性）不是依赖，
+      // 曾被旧版正则误报——精确到 import/require/readFileSync 调用形态。
+      const dependsOnWebview =
+        /(?:from\s*|require\(\s*|import\(\s*|import\s+)["'][^"']*webview-src\//.test(content);
+      const readsIgnoredBundle = /readFileSync\([^)]*["'][^"']*(?:index\.pretty\.js|index\.original\.)/.test(
+        content,
+      );
+      if (dependsOnWebview || readsIgnoredBundle) {
+        offenders.push(`src-tests/${f}`);
+      }
+    }
+    if (offenders.length > 0) {
+      problems.push(`E5 src-tests 禁止依赖 webview-src/ 或 gitignore 原版对照件（CI 会红）:\n  ${offenders.join("\n  ")}`);
+    }
+  }
+}
+
+// ---- E6: 文档引用完整性（点名的脚本/测试必须存在） ----
+{
+  const docs = [join(ROOT, "../AGENTS.md"), join(ROOT, "README.md")];
+  // 脚本头注释同样是面向代理的文本：一并校验，防止注释里的路径腐烂。
+  const scriptsDir = join(ROOT, "scripts");
+  for (const f of readdirSync(scriptsDir)) {
+    if (/\.(mjs|cjs|js)$/.test(f)) docs.push(join(scriptsDir, f));
+  }
+  // 生成物不落盘入库，引用它们不算腐烂。
+  const GENERATED = new Set([
+    "webview-src/test/entry.generated.ts",
+    "src-tests/.entry.generated.ts",
+  ]);
+  // 只认反引号里的仓库内相对路径——散文里的外部仓库路径（如 "X 项目的 scripts/y.mjs"）
+  // 不是本仓库文件，旧版无锚定正则曾把它误报为腐烂引用。
+  const REF = /`(?:restored\/)?((?:scripts|webview-src\/test|src-tests)\/[A-Za-z0-9._@-]+\.(?:mjs|cjs|ts|tsx))`/g;
+  const missingRefs = [];
+  for (const doc of docs) {
+    if (!existsSync(doc)) continue;
+    const src = readFileSync(doc, "utf8");
+    for (const m of src.matchAll(REF)) {
+      const rel = m[1];
+      if (GENERATED.has(rel)) continue;
+      if (!existsSync(join(ROOT, rel))) {
+        missingRefs.push(`${relative(ROOT, doc)} → ${rel}`);
+      }
+    }
+  }
+  if (missingRefs.length > 0) {
+    problems.push(`E6 文档点名的文件不存在（脚本改名/测试删除后请同步文档）:\n  ${[...new Set(missingRefs)].join("\n  ")}`);
+  }
+}
+
+// ---- E8: 易漂移计数（数字必须由运行时输出，不写进文档） ----
+{
+  const runnerSrc = readFileSync(join(ROOT, "scripts/run-tests.mjs"), "utf8");
+  const actualGates = (runnerSrc.match(/^\s*step\(/gm) ?? []).length;
+  const countDocs = [join(ROOT, "README.md")];
+  const scriptsDir = join(ROOT, "scripts");
+  for (const f of readdirSync(scriptsDir)) {
+    if (/\.(mjs|cjs)$/.test(f)) countDocs.push(join(scriptsDir, f));
+  }
+  for (const doc of countDocs) {
+    if (!existsSync(doc)) continue;
+    const src = readFileSync(doc, "utf8");
+    const gateClaim = src.match(/(\d+)\s*道门禁/);
+    if (gateClaim && Number(gateClaim[1]) !== actualGates) {
+      problems.push(
+        `E8 ${relative(ROOT, doc)} 写着 ${gateClaim[1]} 道门禁，run-tests.mjs 实际 ${actualGates} 个 step()——删掉数字，改为引用运行时输出`,
+      );
+    }
+    const testClaim = src.match(/(\d{3,})\+?\s*个?测试/);
+    if (testClaim) {
+      problems.push(
+        `E8 ${relative(ROOT, doc)} 硬编码测试总数 ${testClaim[1]}（每加一个测试就漂移）——删掉数字`,
       );
     }
   }

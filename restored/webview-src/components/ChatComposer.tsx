@@ -5692,7 +5692,9 @@ const FPt = Vt(function FPt(
                   // 有意添加(非原版):弹层打开时单飞刷新供应商视图 + 重新同步会话路由覆盖
                   // (webview reload 后本地信号丢失,宿主通道实例仍在——查询恢复 ✓ 状态)。
                   void i.modelProviders?.refresh();
-                  void (t as { getSessionProviderRouting?: () => Promise<unknown> }).getSessionProviderRouting?.();
+                  // store 侧直接 await sessionQuery 无 catch,而宿主 withChannel 在通道不存在时
+                  // 会 throw → 裸 void 会漏出未捕获拒绝(紧邻的 modelProviders.refresh 就有收尾)。
+                  (t as { getSessionProviderRouting?: () => Promise<unknown> }).getSessionProviderRouting?.()?.catch(() => undefined);
                   (F(false), oe(false), O(false), Be(undefined), Gr(), pe(true));
                 },
                 onClose: fi,

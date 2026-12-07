@@ -73,7 +73,7 @@ export function isAnalyticsEnabled(options: AnalyticsOptions): boolean {
 }
 
 /** `LGt`（@52618）：代理 env 名（逐字）。 */
-export const PROXY_ENV_NAMES = ["npm_config_https_proxy", "https_proxy", "npm_config_proxy", "all_proxy"] as const;
+export const PROXY_ENV_NAMES = ["npm_config_https_proxy", "https_proxy", "npm_config_http_proxy", "http_proxy", "npm_config_proxy", "all_proxy"] as const;
 
 /** `NGt`（@52619-52621）：代理 env 任一非空。 */
 export function hasProxyEnv(env: NodeJS.ProcessEnv): boolean {
@@ -165,7 +165,7 @@ export function sendDirectTelemetryEvent(eventName: string, data: Record<string,
     logger.warn(`direct telemetry post failed (further failures silent): ${error}`);
   }
   function postWithoutAuth(): void {
-    axios.post(endpoint, body, { timeout: 5000, headers: baseHeaders, adapter: caAdapterFor(logger) }).catch(warnOnce);
+    axios.post(endpoint, body, { timeout: 5000, proxy: false, headers: baseHeaders, adapter: caAdapterFor(logger) }).catch(warnOnce);
   }
   if (!authHeaders) {
     postWithoutAuth();

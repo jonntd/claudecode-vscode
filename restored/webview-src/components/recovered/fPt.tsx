@@ -2186,36 +2186,13 @@ export function tPt({
   // 注意:本组件常驻挂载(popup 关闭仅 return null),且供应商视图是打开弹层后才异步单飞刷新的
   // → useState 挂载快照拿到的是"尚未加载"的 null,激活组展开从未生效(2026-11-22 真机截图实锤:
   //   api 组有 ✓ 却折叠)。改为派生状态:手动意图(expanded/collapsed 两集合)优先,激活组就绪后补种。
-  const [manualGroups, setManualGroups] = useState<{ expanded: ReadonlySet<string>; collapsed: ReadonlySet<string> }>(() => ({ expanded: new Set(), collapsed: new Set() }));
-  const activeProviderId = activeRouting?.providerId;
-  const expandedGroups = useMemo(() => {
-    const next = new Set(manualGroups.expanded);
-    if (activeProviderId !== undefined && !manualGroups.collapsed.has(activeProviderId)) next.add(activeProviderId);
-    return next;
-  }, [manualGroups, activeProviderId]);
-  const toggleGroup = useCallback((providerId: string) => {
-    const isExpanded = expandedGroups.has(providerId);
-    setManualGroups((current) => {
-      const expanded = new Set(current.expanded);
-      const collapsed = new Set(current.collapsed);
-      if (isExpanded) {
-        expanded.delete(providerId);
-        collapsed.add(providerId);
-      } else {
-        collapsed.delete(providerId);
-        expanded.add(providerId);
-      }
-      return { expanded, collapsed };
-    });
-  }, [expandedGroups]);
+  // 2026-12-06 用户要求去掉组行后,手风琴状态(manualGroups/expandedGroups/toggleGroup)整体作废,
+  // 一并删除——留着会是"看着能用其实没人调"的死代码。键盘行序列改为全部模型行常驻。
   const providerRows = useMemo(() => {
     const rows: string[] = [];
-    for (const group of providerGroups) {
-      rows.push(`provider-group:${group.providerId}`);
-      if (expandedGroups.has(group.providerId)) rows.push(...group.rows.map((row) => row.value));
-    }
+    for (const group of providerGroups) rows.push(...group.rows.map((row) => row.value));
     return rows;
-  }, [providerGroups, expandedGroups]);
+  }, [providerGroups]);
   const hasProviderSection = pv !== undefined && (providerGroups.length > 0 || (pv.view.value?.providers?.length ?? 0) > 0);
   const C = useMemo(
     () => [
@@ -2325,10 +2302,6 @@ export function tPt({
           D();
           return;
         }
-        if (d !== null && d.startsWith("provider-group:")) {
-          toggleGroup(d.slice("provider-group:".length));
-          return;
-        }
         if (d !== null && d.startsWith("provider:")) {
           const parts = d.slice("provider:".length);
           const sep = parts.indexOf(":");
@@ -2432,68 +2405,46 @@ export function tPt({
             <>
               <div className={El.sectionHeader}>模型供应商</div>
               {providerGroups.map((group) => {
-                const expanded = expandedGroups.has(group.providerId);
-                const groupActive = activeRouting?.providerId === group.providerId;
                 return (
+                  // 有意添加(2026-12-06 用户要求):去掉供应商组行,模型**平铺**且常驻可见。
+                  // 原手风琴要展开才看得到里面的模型,而模型行标签已带「供应商/模型」前缀,
+                  // 组行只剩重复信息。激活组仍打 ✓。
                   <div key={group.providerId} role="listbox" aria-label={group.name} className={Hu.listbox}>
-                    <EMn
-                      model={{ value: `provider-group:${group.providerId}`, displayName: group.name } as ModelEntry}
-                      id={`provider-group:${group.providerId}`}
-                      isUnavailable={false}
-                      isActive={d === `provider-group:${group.providerId}`}
-                      isCurrent={groupActive}
-                      activeItemRef={E}
-                      onHover={() => u(`provider-group:${group.providerId}`)}
-                      onPick={() => toggleGroup(group.providerId)}
-                      check={
-                        <span aria-hidden style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                          {groupActive ? c : null}
-                          <span
-                            aria-hidden
-                            style={{ display: "inline-block", transform: expanded ? "rotate(90deg)" : "none", transition: "transform .1s" }}
-                          >
-                            ›
-                          </span>
-                        </span>
-                      }
-                    />
-                    {expanded
-                      ? group.rows.map((row) => {
-                          const isCurrentProviderModel =
-                            activeRouting?.providerId === group.providerId && activeRouting?.modelId === row.modelId;
-                          return (
-                            <EMn
-                              key={row.value}
-                              model={{ value: row.value, displayName: row.modelId } as ModelEntry}
-                              id={row.value}
-                              isUnavailable={false}
-                              isActive={d === row.value}
-                              isCurrent={isCurrentProviderModel}
-                              activeItemRef={E}
-                              onHover={() => u(row.value)}
-                              onPick={() => {
-                                pv!.onPick(group.providerId, group.name, row.modelId);
-                                D();
-                              }}
-                              check={c}
-                            />
-                          );
-                        })
-                      : group.rows.length === 0
-                        ? (
-                          <div
-                            role="option"
-                            aria-selected={false}
-                            aria-disabled="true"
-                            className={`${Hu.modelItem} ${Hu.unavailableModelItem}`}
-                            style={{ fontStyle: "italic", opacity: 0.7 }}
-                          >
-                            <div className={Hu.modelContent}>
-                              <span className={Hu.modelLabel}>无可用模型</span>
-                            </div>
-                          </div>
-                        )
-                        : undefined}
+                    {group.rows.length === 0 ? (
+                      <div
+                        role="option"
+                        aria-selected={false}
+                        aria-disabled="true"
+                        className={`${Hu.modelItem} ${Hu.unavailableModelItem}`}
+                        style={{ fontStyle: "italic", opacity: 0.7 }}
+                      >
+                        <div className={Hu.modelContent}>
+                          <span className={Hu.modelLabel}>{group.name} 无可用模型</span>
+                        </div>
+                      </div>
+                    ) : (
+                      group.rows.map((row) => {
+                        const isCurrentProviderModel =
+                          activeRouting?.providerId === group.providerId && activeRouting?.modelId === row.modelId;
+                        return (
+                          <EMn
+                            key={row.value}
+                            model={{ value: row.value, displayName: `${group.name}/${row.modelId}` } as ModelEntry}
+                            id={row.value}
+                            isUnavailable={false}
+                            isActive={d === row.value}
+                            isCurrent={isCurrentProviderModel}
+                            activeItemRef={E}
+                            onHover={() => u(row.value)}
+                            onPick={() => {
+                              pv!.onPick(group.providerId, group.name, row.modelId);
+                              D();
+                            }}
+                            check={c}
+                          />
+                        );
+                      })
+                    )}
                   </div>
                 );
               })}
@@ -3206,7 +3157,12 @@ export function fPt({
       : (Q ?? (pe && te.length > 0 ? UC(pe, "Model") : void 0));
   // 有意添加(非原版):路由覆盖激活时,药丸标签照 ZCodium triggerLabel 形态=「供应商名/模型」
   // (如 work/agnes-2.5-flash);providerName 从弹层数据面解析,pick 时随覆盖载荷回传兜底。
-  const routingOverride = p?.providers?.sessionOverride?.value ?? null;
+  // 回落全局 active:会话级覆盖会被宿主 clearActiveSessionRouting 清掉
+  // (set_session_provider_routing 存完覆盖即 restartSessionChannel → closeChannel),
+  // 只读 sessionOverride 会让标签退回无供应商归属的形态 —— 与弹层 ✓ 判定
+  // (tPt 内 sessionOverride ?? active)不一致,用户选「home/x」却看到「x」。
+  const routingOverride: { providerId: string; modelId: string; providerName?: string } | null =
+    p?.providers?.sessionOverride?.value ?? p?.providers?.active?.value ?? null;
   const routingLabel = (() => {
     if (!routingOverride) return undefined;
     const provider = p.providers?.view.value?.providers?.find(

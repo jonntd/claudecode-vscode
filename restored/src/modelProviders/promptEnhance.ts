@@ -79,7 +79,7 @@ export function sanitizeEnhancedPrompt(raw: string, original: string): string {
 }
 
 /** 构建正确的协议请求端点 URL */
-export function resolveEndpointUrl(cleanBase: string, isAnthropic: boolean): string {
+export function resolveEndpointUrl(cleanBase: string, isAnthropic: boolean, isResponses = false): string {
   const base = cleanBase.trim().replace(/\/+$/, "");
   if (isAnthropic) {
     if (/\/v1\/messages$/i.test(base) || /\/messages$/i.test(base)) {
@@ -89,6 +89,12 @@ export function resolveEndpointUrl(cleanBase: string, isAnthropic: boolean): str
       return `${base}/messages`;
     }
     return `${base}/v1/messages`;
+  }
+  // OpenAI Responses API (/responses)
+  if (isResponses) {
+    if (/\/responses$/i.test(base)) return base;
+    if (/\/v\d+[a-z]*$/i.test(base)) return `${base}/responses`;
+    return `${base}/v1/responses`;
   }
   // OpenAI compatible (/chat/completions)
   if (/\/chat\/completions$/i.test(base)) {
@@ -161,7 +167,9 @@ export interface EnhanceRegistryProvider {
   /** Registry Provider 用 config;settings view(ProviderSettingsProviderView)用 effectiveConfig。 */
   readonly config?: EnhanceProviderConfig | null;
   readonly effectiveConfig?: EnhanceProviderConfig | null;
-  readonly models: ReadonlyArray<{ readonly modelId: string }>;
+  /** settings view 带;Registry 形状不带(它本身已是过滤后的名单)。 */
+  readonly executable?: boolean;
+  readonly models: ReadonlyArray<{ readonly modelId: string; readonly executable?: boolean }>;
 }
 
 /** 增强请求的上游端点信息(headers 为 provider 配置的模拟头,ZCodium 请求头模拟语义)。 */
@@ -205,17 +213,24 @@ export function resolveEnhanceUpstream(
     };
   };
 
+  // 名单必须与真正决定路由的那份一致:resolver 只把 executable 的 provider/model 放进 Registry
+  // (resolver.ts 的 models.filter(m => m.executable) + 非 ok 的 provider 直接 continue),
+  // 而 settings view 只按 visibility 过滤。不在此对齐,增强就会把提示词发往 Router 根本不会
+  // 使用的(被禁用的)供应商网关。
+  const usable = (provider: EnhanceRegistryProvider): boolean => provider.executable !== false;
+
   if (model) {
     const bareModel = model.includes("/") ? model.slice(model.indexOf("/") + 1) : model;
     for (const provider of providers) {
-      if (provider.models?.some((m) => m.modelId === bareModel)) {
+      if (!usable(provider)) continue;
+      if (provider.models?.some((m) => m.modelId === bareModel && m.executable !== false)) {
         const upstream = toUpstream(provider, bareModel);
         if (upstream) return upstream;
       }
     }
   }
   if (activeSelection) {
-    const provider = providers.find((p) => p.providerId === activeSelection.providerId);
+    const provider = providers.find((p) => p.providerId === activeSelection.providerId && usable(p));
     if (provider) {
       const upstream = toUpstream(provider, activeSelection.modelId);
       if (upstream) return upstream;
@@ -247,6 +262,10 @@ export async function enhancePromptText(
       const cleanBase = upstream.baseUrl.trim().replace(/\/+$/, "");
       const apiTypeStr = String(upstream.apiType || "").toLowerCase();
       const isAnthropic = apiTypeStr.includes("anthropic") || cleanBase.includes("anthropic.com");
+      // openai-responses 供应商必须打 /v1/responses:走 chat/completions 对只提供
+      // Responses API 的网关必然 404 → 被 catch 吞掉 → 增强静默返回原文(用户只见
+      // "点了没反应")。schema 明确支持该方言,这里补上分派。
+      const isResponses = !isAnthropic && apiTypeStr.includes("responses");
 
       let responseText = "";
       if (isAnthropic) {
@@ -285,6 +304,37 @@ export async function enhancePromptText(
           const thinkingBlock = json.content.find((c) => c.type === "thinking");
           if (thinkingBlock && thinkingBlock.thinking) {
             responseText = thinkingBlock.thinking;
+          }
+        }
+      } else if (isResponses) {
+        // OpenAI Responses API:/v1/responses。请求用 input(非 messages),
+        // 响应正文在 output[].content[].text(非 choices[0].message.content)。
+        const url = resolveEndpointUrl(cleanBase, false, true);
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (upstream.apiKey) {
+          headers["Authorization"] = `Bearer ${upstream.apiKey}`;
+        }
+        if (upstream.headers) {
+          Object.assign(headers, upstream.headers);
+        }
+        const resp = await postJson(url, headers, {
+          model: upstream.modelId,
+          input: messages.map((m) => ({ role: m.role, content: m.content })),
+          max_output_tokens: 4096,
+        });
+        const json = JSON.parse(resp) as {
+          output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
+          output_text?: string;
+        };
+        if (typeof json.output_text === "string") {
+          responseText = json.output_text;
+        } else {
+          for (const item of json.output ?? []) {
+            for (const part of item.content ?? []) {
+              if (part.type === "output_text" && typeof part.text === "string") {
+                responseText += part.text;
+              }
+            }
           }
         }
       } else {

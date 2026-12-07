@@ -49,6 +49,21 @@ function resolveAutoCompactWindowValue(contextWindow: number): string | undefine
   return String(Math.min(value, 1000000));
 }
 
+const OFFICIAL_ANTHROPIC_HOST = "api.anthropic.com";
+
+/**
+ * 解析出的端点是否指向官方 Anthropic。指向官方时继承 process.env 的凭据是正确的
+ * (用户就是拿自己的 key/OAuth 打官方),不能清;指向第三方时必须清掉继承凭据——
+ * 那是发给别的主机的钥匙,既泄漏又必然 401。
+ */
+function isOfficialAnthropicEndpoint(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).hostname === OFFICIAL_ANTHROPIC_HOST;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 就地改写子进程 env:激活供应商路由。resolution 为 undefined 时不动 env(无路由=原生 Anthropic)。
  * 只覆盖三个决定性变量并清理与之冲突的 ANTHROPIC_API_KEY;不动 AWS_STAR、VERTEX、Bedrock 等变量
@@ -60,13 +75,20 @@ export function applyProviderRoutingEnv(
 ): void {
   if (!resolution) return;
   const { apiKey, modelId } = resolution;
-  env.ANTHROPIC_BASE_URL = resolveEffectiveBaseUrl(resolution);
+  const baseUrl = resolveEffectiveBaseUrl(resolution);
+  env.ANTHROPIC_BASE_URL = baseUrl;
   const key = apiKey?.trim();
   if (key) {
     // AUTH_TOKEN 走 Authorization: Bearer(第三方 anthropic 兼容网关的主流形态);
     // 同时清掉 ANTHROPIC_API_KEY,避免 CLI 在两种鉴权头之间产生歧义。
     env.ANTHROPIC_AUTH_TOKEN = key;
     delete env.ANTHROPIC_API_KEY;
+  } else if (!isOfficialAnthropicEndpoint(baseUrl)) {
+    // fail-closed:供应商未配 key 且端点是第三方时,继承自 process.env / settings.json
+    // environmentVariables 的凭据属于官方端点,绝不能随请求发过去。留空让请求以 401
+    // 明确失败,而不是把用户的真实 Anthropic key 交给第三方网关。
+    delete env.ANTHROPIC_API_KEY;
+    delete env.ANTHROPIC_AUTH_TOKEN;
   }
   env.ANTHROPIC_MODEL = modelId;
 
@@ -97,8 +119,9 @@ export function buildProviderRoutingSettingsJson(
 ): string | undefined {
   if (!resolution) return undefined;
   const { apiKey, modelId, contextWindow } = resolution;
+  const baseUrl = resolveEffectiveBaseUrl(resolution);
   const env: Record<string, string> = {
-    ANTHROPIC_BASE_URL: resolveEffectiveBaseUrl(resolution),
+    ANTHROPIC_BASE_URL: baseUrl,
     ANTHROPIC_MODEL: modelId,
     ANTHROPIC_DEFAULT_HAIKU_MODEL: modelId,
     ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME: modelId,
@@ -111,6 +134,11 @@ export function buildProviderRoutingSettingsJson(
   const key = apiKey?.trim();
   if (key) {
     env.ANTHROPIC_AUTH_TOKEN = key;
+    env.ANTHROPIC_API_KEY = "";
+  } else if (!isOfficialAnthropicEndpoint(baseUrl)) {
+    // 同 applyProviderRoutingEnv:第三方端点 + 无 key → 显式清空继承凭据
+    // (--settings 的 env 优先级最高,空串即抑制 ~/.claude/settings.json 与 process.env 的值)。
+    env.ANTHROPIC_AUTH_TOKEN = "";
     env.ANTHROPIC_API_KEY = "";
   }
   if (typeof contextWindow === "number" && contextWindow > 0) {
@@ -141,4 +169,19 @@ export function normalizeAnthropicBaseUrl(value: string): string {
   clean = clean.replace(/\/v1\/messages$/i, "").replace(/\/messages$/i, "");
   clean = clean.replace(/\/v1$/i, "");
   return clean.replace(/\/+$/, "");
+}
+
+/**
+ * 有意添加(非原版):全局路由切换请求成功后,是否让空闲会话在 turn 边界自动重连。
+ *
+ * 背景:CLI 仅在 spawn 时读取 ANTHROPIC_BASE_URL/MODEL(经 applyProviderRoutingEnv 与
+ * CLI `--settings` 注入),已常驻的会话拿不到新路由——原生行为要用户手动 reload window。
+ * set_active_provider 写的是持久化的 defaultModelSelection,重启后新会话经
+ * getActiveProviderSettingsJsonSync 重新读到新路由,故可安全重连。
+ *
+ * 不纳入 set_session_provider_routing:会话级覆盖以通道实例(entry.query)为键,
+ * closeChannel 会 clearActiveSessionRouting,重启后覆盖即失效(回退全局),与用户意图不符。
+ */
+export function shouldRestartSessionsAfterRoutingChange(requestType: unknown): boolean {
+  return requestType === "set_active_provider";
 }

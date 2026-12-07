@@ -103,20 +103,28 @@ function track<T>(sig: ReadableSignal<T> | undefined): T | undefined {
 }
 
 /** 原 xn：建立响应式副作用，返回 dispose */
-export function createEffect(fn: () => void): () => void {
+export function createEffect(fn: () => void | (() => void)): () => void {
   let offs: Array<() => void> = [];
   let disposed = false;
   let pending = false;
+  // fn() 自己返回的清理函数(如退订 answerPromptAsks)必须与 offs 一同执行:
+  // 此前返回值被丢弃 → 通道切换/dispose 后旧订阅永不解除,条目单调累积。
+  let ownCleanup: (() => void) | undefined;
   const run = (): void => {
     if (disposed) return;
     pending = false;
+    if (ownCleanup !== undefined) {
+      const previous = ownCleanup;
+      ownCleanup = undefined;
+      previous();
+    }
     for (const off of offs) off();
     offs = [];
     const runState: EffectRun = { offs, schedule };
     const prev = currentRun;
     currentRun = runState;
     try {
-      fn();
+      ownCleanup = fn() ?? undefined;
     } finally {
       currentRun = prev;
     }
@@ -129,6 +137,11 @@ export function createEffect(fn: () => void): () => void {
   run();
   return () => {
     disposed = true;
+    if (ownCleanup !== undefined) {
+      const previous = ownCleanup;
+      ownCleanup = undefined;
+      previous();
+    }
     for (const off of offs) off();
     offs = [];
   };

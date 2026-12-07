@@ -49,6 +49,8 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useOverlayRegistration } from "../overlay";
+import { fontSizeRecalcEvents } from "../connection";
 import { stylesoXZawA as pA, stylesYKLzCw as fse } from "../styles";
 
 // ════════════════════════════════════════════════════════════════════
@@ -151,10 +153,8 @@ function createSignal<Args extends unknown[]>() {
 
 // ── 编辑器字号（原 YD 行 178858 / $V 行 178865 / WPe 行 178837）──
 
-/** 编辑器字号信号（原 WPe = y0()，行 178837） */
-const editorFontSizeSignal = createSignal<[number]>();
-
-/** 从 CSS 变量读取等宽字号（原 YWt 178854 + YD 178858） */
+/** 从 CSS 变量读取等宽字号（原 YWt 178854 + YD 178858；connection.readEditorFontSize 同逻辑,
+ *  此处保留本地版供编辑器**初始**字号用,变更广播走 connection 的 fontSizeRecalcEvents） */
 function editorFontSize(): number {
   const raw = window
     .getComputedStyle(document.documentElement)
@@ -163,9 +163,14 @@ function editorFontSize(): number {
   return Number(parsed) || 12; // 12 = 原 ZWt 默认值
 }
 
-/** 订阅字号变化并同步到编辑器（原 $V，行 178865-178867） */
+/** 订阅字号变化并同步到编辑器（原 $V，行 178865-178867）
+ *
+ *  必须订阅 connection 的 fontSizeRecalcEvents:原版发射端与订阅端共用同一个 WPe 实例
+ *  (@3442348 建、@3442906 发射、@3443156 订阅)。还原时拆成了两个互不相通的对象 ——
+ *  本地 editorFontSizeSignal 有订阅无发射,connection 侧有发射无订阅,
+ *  于是改编辑器字号后**已打开**的 diff 弹窗字号不跟随、必须重开,且零报错零日志。 */
 function subscribeEditorFontSize(editor: MonacoDiffEditor): () => void {
-  return editorFontSizeSignal.subscribe((size) =>
+  return fontSizeRecalcEvents.subscribe((size) =>
     editor.updateOptions({ fontSize: size }),
   );
 }
@@ -256,27 +261,19 @@ function buttonAriaProps(
   };
 }
 
-// ── 模态焦点注册表（原 dH 265585 / Ioe 265586 / CR 265588）──
 
-const modalFocusRegistrySignal = createSignal<[]>();
-/** 当前打开的模态内容元素注册表（原 Ioe，行 265586） */
-const modalFocusRegistry: React.RefObject<HTMLElement | null>[] = [];
-
-/** 模态打开时注册内容元素，供全局焦点陷阱使用（原 CR，行 265588-265601） */
+/** 模态打开时注册内容元素，供全局焦点陷阱使用（原 CR，行 265588-265601）
+ *
+ *  必须落到 overlay.ts 的那份注册表:topOverlay() 只读 overlay 的 dynamicOverlays/staticOverlays,
+ *  而本文件此前自造了一份 modalFocusRegistry —— 它只被 push/splice,**没有任何读者**
+ *  (modalFocusRegistrySignal 的 emit 同样无人订阅),等于本弹窗从未登记过。
+ *  后果:全屏 diff 打开时 topOverlay() 返回 undefined → PermissionCard 的 hasOverlay 恒假
+ *  → 弹窗下方的权限卡不被 inert 冻结,仍可交互。原体 @255586-255601 的 Ioe 是唯一注册表。 */
 function registerModalFocusTarget(
   ref: React.RefObject<HTMLElement | null>,
   active: boolean,
 ): void {
-  useLayoutEffect(() => {
-    if (!active) return;
-    modalFocusRegistry.push(ref);
-    modalFocusRegistrySignal.emit();
-    return () => {
-      const index = modalFocusRegistry.indexOf(ref);
-      if (index !== -1) modalFocusRegistry.splice(index, 1);
-      modalFocusRegistrySignal.emit();
-    };
-  }, [ref, active]);
+  useOverlayRegistration(ref, active);
 }
 
 // ════════════════════════════════════════════════════════════════════

@@ -512,6 +512,9 @@ function revealCommand(platform: string, target: string): { command: string; arg
   };
 }
 
+/** 外部文件管理器的调用上限:dbus-send --print-reply 在会话总线不可达/挂起时可能永不返回。 */
+const REVEAL_FILE_MANAGER_TIMEOUT_MS = 10_000;
+
 /** `a3e`：在文件管理器中显示文件 */
 export function revealInFileManager(target: string): Promise<void> {
   const platform = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux";
@@ -519,7 +522,7 @@ export function revealInFileManager(target: string): Promise<void> {
   const { command, args } = revealCommand(platform, target);
   const executable = command === "explorer" ? path.join(process.env.SystemRoot ?? "C:\\Windows", "explorer.exe") : command;
   return new Promise((resolve, reject) => {
-    execFile(executable, args, { cwd: os.tmpdir(), windowsHide: false }, (error) => {
+    execFile(executable, args, { cwd: os.tmpdir(), windowsHide: false, timeout: REVEAL_FILE_MANAGER_TIMEOUT_MS }, (error) => {
       if (error && !(process.platform === "win32" && typeof (error as { code?: unknown }).code === "number")) reject(error);
       else resolve();
     });

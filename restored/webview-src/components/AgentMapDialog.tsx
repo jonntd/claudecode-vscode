@@ -51,10 +51,10 @@ const GLn: Record<string, string> = {
   failed: K5.statusDotFailed,
 };
 
-function StatusDot({ state, ring = false, title, className }: { state: string; ring?: boolean; title?: string; className?: string }): ReactNode {
+function StatusDot({ state, ring = false, title, className }: { state: string | undefined; ring?: boolean; title?: string; className?: string }): ReactNode {
   return (
     <span
-      className={`${K5.statusDot} ${GLn[state] ?? ""}${ring ? ` ${K5.statusDotElsewhere}` : ""}${className ? ` ${className}` : ""}`}
+      className={`${K5.statusDot} ${(state === undefined ? undefined : GLn[state]) ?? ""}${ring ? ` ${K5.statusDotElsewhere}` : ""}${className ? ` ${className}` : ""}`}
       data-status-dot={state}
       title={title}
     />
@@ -71,7 +71,7 @@ const m8: Record<string, string> = {
 };
 
 /** g8 @3644972 —— 状态 → 状态点样式 */
-function g8(status: string | undefined): string {
+function g8(status: string | undefined): string | undefined {
   switch (status) {
     case "working":
       return "running";
@@ -82,8 +82,8 @@ function g8(status: string | undefined): string {
     case "failed":
     case "stopped":
       return "failed";
-    default:
-      return "idle";
+    // 原版 @189075-189087 无 default:未命中返回 undefined,状态点不带状态类。
+    // 还原补的 default:"idle" 会把未知状态误染成灰色"空闲"点。
   }
 }
 
@@ -111,6 +111,8 @@ export interface AgentLike {
   endTime?: number;
   model?: string;
   textRemoved?: boolean;
+  result?: string;
+  resultAt?: number;
   usage?: { totalTokens?: number; durationMs?: number };
   recentTools?: string[];
   rowsRemoved?: number;
@@ -170,9 +172,12 @@ function rowToolUseId(row: AgentRow): string | undefined {
 interface AgentRow {
   type?: string;
   content?: Array<{ content?: { type?: string; name?: string; id?: string; text?: string; input?: unknown }; toolResult?: { value?: unknown }; key?: string }>;
+  origin?: { kind?: string; subkind?: string };
   parentToolUseId?: string;
   sdkParentToolUseId?: string;
   model?: string;
+  createdAt?: number;
+  timestamp?: number;
   [k: string]: unknown;
 }
 
@@ -222,10 +227,112 @@ function toolResultText(value: unknown): string | undefined {
   return texts.length === 0 ? undefined : texts.join("\n");
 }
 
-/** TVe @3653622 —— 子代理结果文本（文本被裁剪 → 无；否则 tool_result → 最后文本 → summary） */
-function agentResultText(agent: AgentLike, rows: readonly AgentRow[], fallback?: string, resultValue?: unknown): string | undefined {
+const XML_ENTITY_RE = /&(?:amp|lt|gt);/g;
+const XML_ENTITY_MAP: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">" };
+/** jk @187369 */
+function unescapeXmlEntities(s: string): string {
+  return s.replace(XML_ENTITY_RE, (m) => XML_ENTITY_MAP[m] ?? m);
+}
+
+function countLiteral(haystack: string, needle: string): number {
+  let count = 0;
+  let pos = 0;
+  while ((pos = haystack.indexOf(needle, pos)) !== -1) {
+    count += 1;
+    pos += needle.length;
+  }
+  return count;
+}
+
+function extractXmlTag(xml: string, tag: string): string | undefined {
+  const open = `<${tag}>`;
+  const close = `</${tag}>`;
+  if (countLiteral(xml, open) !== 1 || countLiteral(xml, close) !== 1) return undefined;
+  const start = xml.indexOf(open) + open.length;
+  const end = xml.indexOf(close);
+  const val = end < start ? undefined : xml.slice(start, end).trim();
+  return val === undefined || val.includes("<") ? undefined : val;
+}
+
+/** WC @187532 */
+function isTaskNotificationOrigin(origin: { kind?: string; subkind?: string } | undefined): boolean {
+  if (origin === undefined) return true;
+  return origin.kind === "task-notification" && origin.subkind === undefined;
+}
+
+const SUMMARY_TAG_RE = /<summary>([\s\S]*?)<\/summary>/;
+/** SN @187543 —— 解析 task-notification XML 负载 */
+function parseTaskNotification(text: string): { taskId?: string; result?: string } | null {
+  const trimmed = text.trimStart();
+  const openTag = "<task-notification";
+  const closeTag = "</task-notification>";
+  if (!trimmed.startsWith(openTag)) return null;
+  const closeIdx = trimmed.indexOf(closeTag);
+  if (closeIdx === -1) return null;
+  if (trimmed.indexOf(closeTag, closeIdx + closeTag.length) !== -1) return null;
+  const body = trimmed.slice(0, closeIdx);
+  const summaryMatch = SUMMARY_TAG_RE.exec(body);
+  if (summaryMatch?.[1]?.includes("<")) return null;
+  if (countLiteral(body, "<summary>") > 1 || countLiteral(body, "</summary>") > 1) return null;
+  const rawResult = extractXmlTag(body, "result");
+  return {
+    taskId: extractXmlTag(body, "task-id"),
+    result: rawResult === undefined ? undefined : unescapeXmlEntities(rawResult).trim(),
+  };
+}
+
+/** Gpe @189529 —— 抽取任务通知行 */
+function extractTaskNotification(row: AgentRow): { taskId?: string; result?: string } | null {
+  if (row.type !== "user" || row.parentToolUseId || !isTaskNotificationOrigin(row.origin)) return null;
+  const first = row.content?.[0]?.content;
+  return first?.type === "text" && typeof first.text === "string" ? parseTaskNotification(first.text) : null;
+}
+
+/** yqt @189481 —— 按 taskId 反查 user 通知行并按 resultAt 择新 */
+function taskNotificationResult(agent: AgentLike, sessionRows: readonly AgentRow[]): string | undefined {
+  for (let i = sessionRows.length - 1; i >= 0; i--) {
+    const row = sessionRows[i];
+    const parsed = extractTaskNotification(row);
+    if (parsed?.taskId === agent.taskId) {
+      const rowTime = row.createdAt ?? row.timestamp ?? 0;
+      return agent.resultAt !== undefined && agent.resultAt > rowTime ? agent.result : parsed.result;
+    }
+  }
+  return agent.result;
+}
+
+const ASYNC_AGENT_LAUNCHED_RE =
+  /^Async agent launched successfully\. \(This tool result is internal metadata[^\n]*\)\nagentId: ([A-Za-z0-9_-]+) /;
+const AGENT_USAGE_TRAILER_RE =
+  /\n?agentId:[ \t]*([A-Za-z0-9_-]+)[^\n]*(?:\nworktree(?:Path|Branch):[^\n]*)*\n<usage>[^<]*<\/usage>\s*$/;
+const HANDBACK_PREFIX = "The report follows:";
+const EMPTY_SUBAGENT_RESULTS = new Set(["(Subagent completed but returned no output.)", "(no text output)"]);
+
+/** Zpe @189566 —— 剥除内部元数据与 [Subagent hand-back] 包装 */
+export function stripSubagentHandback(text: string | undefined): string | undefined {
+  if (text === undefined || ASYNC_AGENT_LAUNCHED_RE.test(text)) return undefined;
+  const trailer = AGENT_USAGE_TRAILER_RE.exec(text);
+  let body = trailer ? text.slice(0, trailer.index) : text;
+  const handbackIdx = body.search(/^\[Subagent hand-back\]/m);
+  const reportIdx =
+    handbackIdx !== -1 && /^(  [^\n]*\n|\n)*$/.test(body.slice(0, handbackIdx))
+      ? body.indexOf(HANDBACK_PREFIX, handbackIdx)
+      : -1;
+  if (reportIdx !== -1) {
+    body = body
+      .slice(reportIdx + HANDBACK_PREFIX.length)
+      .split("\n")
+      .map((line) => (line.startsWith("  ") ? line.slice(2) : line))
+      .join("\n");
+  }
+  body = body.trim();
+  return body === "" || EMPTY_SUBAGENT_RESULTS.has(body) ? undefined : body;
+}
+
+/** TVe @189524 —— 子代理结果文本（文本被裁剪 → 无；否则 最后文本 → yqt → Zpe(tool_result) → summary） */
+export function agentResultText(agent: AgentLike, sessionRows: readonly AgentRow[], fallback?: string, resultValue?: unknown): string | undefined {
   if (agent.textRemoved === true) return undefined;
-  return fallback ?? toolResultText(resultValue) ?? agent.summary;
+  return fallback ?? taskNotificationResult(agent, sessionRows) ?? stripSubagentHandback(toolResultText(resultValue)) ?? agent.summary;
 }
 
 /** yVe @3648927 —— 父代理（按 parentToolUseId 反查） */
@@ -300,10 +407,13 @@ function waitingAgentIds(requests: unknown): Set<string> {
 }
 
 /* ── 数字/文案格式化（q7 / Fb / rc） ── */
+/** 原体 q7 @275106-275112:整秒向下取整、秒位不四舍五入。
+ *  还原版用 toFixed(1)/Math.round 会出 "1.5s"、"500ms" 之外的偏差,且 3599999ms 算出
+ *  "59m 60s"(Math.round(59999/1000)=60,非法进位),原版是 "59m 59s"。 */
 function shortDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
+  const total = Math.max(0, Math.floor(ms / 1000));
+  if (total < 60) return `${total}s`;
+  return `${Math.floor(total / 60)}m ${total % 60}s`;
 }
 
 function shortCount(tokens: number): string {
@@ -408,11 +518,24 @@ function RunningTaskElapsed({ task }: { task: TaskLike }): ReactNode {
   return <>{taskStatusLine(task, Date.now())}</>;
 }
 
-/** cLe / ITt @5346779 —— 任务类型文案 */
+/** cLe / ITt @5346779 —— 任务类型文案（原版 @275056-275069 全 12 条）
+ *
+ *  还原版只有 3 条且首字母大写(Bash/Agent/Workflow),原版是全小写(subagent/workflow/shell…)。
+ *  差额让其余 9 种任务类型全退化成兜底 "task"。改回原版值的同时已同步补 i18n/zh.ts 词条
+ *  (词典键是英文原文,只改这边不补词条会让中文层漏翻)。 */
 const TASK_TYPE_LABELS: Record<string, string> = {
-  local_bash: "Bash",
-  local_agent: "Agent",
-  local_workflow: "Workflow",
+  local_agent: "subagent",
+  local_workflow: "workflow",
+  local_bash: "shell",
+  monitor_mcp: "monitor",
+  monitor_ws: "monitor",
+  mcp_task: "MCP task",
+  in_process_teammate: "teammate",
+  dream: "dream",
+  auto_mode_scan: "auto-mode scan",
+  local_memory_import: "memory import",
+  post_turn_memory: "memory save",
+  remote_agent: "cloud session",
 };
 
 function taskTypeLabel(taskType: string | undefined): string {
@@ -897,7 +1020,8 @@ function MainAgentCard({ session, agents, waiting, onBack }: { session: SessionL
 function AgentCard({ session, agents, agent, waiting, renderTranscriptRow, onBack }: { session: SessionLike; agents: Map<string, AgentLike>; agent: AgentLike; waiting: Set<string>; renderTranscriptRow: AgentMapDialogProps["renderTranscriptRow"]; onBack: () => void }): ReactNode {
   useSignals();
   const [view, setView] = useState<"card" | "transcript">("card");
-  const [promptOpen, setPromptOpen] = useState(true);
+  // 原体 @278971 是 B(i.status === "working"):仅进行中的子代理默认展开 Prompt 分节
+  const [promptOpen, setPromptOpen] = useState(agent.status === "working");
   const [callsOpen, setCallsOpen] = useState(true);
   const [stopping, setStopping] = useState(false);
   const [stopFailed, setStopFailed] = useState(false);
@@ -909,8 +1033,8 @@ function AgentCard({ session, agents, agent, waiting, renderTranscriptRow, onBac
   const spawnedBy = useMemo(() => parentAgent(agents, agent), [agents, agent]);
   const resultBlock = useMemo(() => findToolUse(messages, agent.toolUseId), [messages, agent.toolUseId]);
   const result = useMemo(
-    () => (status === "finished" ? agentResultText(agent, rows, lastAssistantText(rows), resultBlock?.toolResult?.value) : undefined),
-    [status, rows, agent, resultBlock],
+    () => (status === "finished" ? agentResultText(agent, messages, lastAssistantText(rows), resultBlock?.toolResult?.value) : undefined),
+    [status, rows, messages, agent, resultBlock],
   );
   const running = status === "working" || status === "waiting";
   const inFlight = running ? [...calls].reverse().find((call) => call.toolResult?.value === undefined) : undefined;
@@ -1085,7 +1209,11 @@ export function AgentMapDialog({ session, context, agents, tasks, renderTranscri
         />
       )}
       {selection?.kind === "task" && (
+        // 原体 @278762-278772 第三参是 key。TaskList 常驻渲染,可在 A 的任务卡开着时直接点 B
+        // → selection 从 A 直跳 B、组件不卸载,TaskCard 的 lastLive/stopping/stopped/endedAt
+        // 全部串到 B 上(B 显示成 "Stopped"、耗时是 A 的)。
         <TaskCard
+          key={selection.taskId}
           session={session}
           taskId={selection.taskId}
           live={taskMap.get(selection.taskId)}

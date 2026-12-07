@@ -1,0 +1,105 @@
+{
+  "$comment": "有意差异登记表——取代 AGENTS.md 里两段散文清单。审计/修复时先查这里：列出的东西不是缺陷，勿'修'。每条的 file+symbol 由 src-tests/intentionalDivergences.test.ts 校验存在性：文件被删或符号改名 → 门禁红，强制更新本表（散文做不到这一点）。新增有意差异请加条目，不要加文字。",
+  "entries": [
+    {
+      "id": "mic-family-placeholder-shells",
+      "kind": "intentional-cut",
+      "why": "麦克风族为占位壳，未还原语音输入；不是死代码。",
+      "anchors": [
+        { "file": "webview-src/components/recovered/xPt.tsx", "symbol": "xPt" },
+        { "file": "webview-src/components/recovered/yPt.tsx", "symbol": "yPt" },
+        { "file": "webview-src/components/recovered/mPt.tsx", "symbol": "mPt" }
+      ]
+    },
+    {
+      "id": "remote-control-double-disable",
+      "kind": "intentional-cut",
+      "why": "远程控制双层禁用（策略层 + 用户层），不是漏接线。",
+      "anchors": [
+        { "file": "src/bridge/cliBridgeManager.ts", "symbol": "remoteControlAtStartup" }
+      ]
+    },
+    {
+      "id": "focus-tab-showing-constant-false",
+      "kind": "intentional-cut",
+      "why": "focusTabShowing 恒 false（IDE 无对应能力），勿改为真实状态。",
+      "anchors": [{ "file": "webview-src/store.ts", "symbol": "focusTabShowing" }]
+    },
+    {
+      "id": "teleport-abandoned-noop",
+      "kind": "intentional-cut",
+      "why": "notifyPanelTeleportAbandoned 有意为空实现。",
+      "anchors": [
+        {
+          "file": "webview-src/components/recovered/handleTeleportBranchClose.tsx",
+          "symbol": "notifyPanelTeleportAbandoned"
+        }
+      ]
+    },
+    {
+      "id": "onboarding-gate",
+      "kind": "intentional-cut",
+      "why": "qse/OnboardingPanel 门控保持原版行为，不是残留分支。",
+      "anchors": [{ "file": "webview-src/components/AppShell.tsx", "symbol": "OnboardingPanel" }]
+    },
+    {
+      "id": "css-health-diagnostic-channel",
+      "kind": "intentional-add",
+      "why": "webview_css_health 为原版没有的诊断通道（协议尾部唯一差异），勿当协议漂移。",
+      "anchors": [{ "file": "webview-src/main.tsx", "symbol": "webview_css_health" }]
+    },
+    {
+      "id": "engine-panel-skeleton",
+      "kind": "intentional-cut",
+      "why": "引擎面板为骨架占位（EngineTreeView 有声明性占位注释），不是半成品缺陷。",
+      "anchors": [{ "file": "webview-src/components/EngineTreeView.tsx", "symbol": "EngineTreeView" }]
+    },
+    {
+      "id": "files-with-changes-bar",
+      "kind": "intentional-add",
+      "why": "Checkpoint 审阅体系（首改前快照/跨轮累积/逐块保留撤回/Undo-Redo）为定制功能。",
+      "anchors": [
+        { "file": "webview-src/components/FilesWithChangesBar.tsx", "symbol": "FilesWithChangesBar" },
+        { "file": "src/diff/fileCheckpointReview.ts", "symbol": "CheckpointReviewStore" }
+      ]
+    },
+    {
+      "id": "custom-model-providers",
+      "kind": "intentional-add",
+      "why": "自定义模型供应商（领域层/路由/翻译代理）为定制模块，含三处通道注入缝。",
+      "anchors": [
+        { "file": "src/modelProviders/routingEnv.ts", "symbol": "applyProviderRoutingEnv" },
+        { "file": "webview-src/components/ModelProviderSection/strings.ts", "symbol": "" }
+      ]
+    },
+    {
+      "id": "chinese-display-layer",
+      "kind": "intentional-add",
+      "why": "中文显示层只改 DOM 显示，不碰出站载荷；相对英文原版像素全量 diff 属正常。",
+      "anchors": [
+        { "file": "webview-src/i18n/engine.ts", "symbol": "installUiI18n" },
+        { "file": "webview-src/i18n/zh.ts", "symbol": "ZH_TEXT" }
+      ]
+    },
+    {
+      "id": "obsidian-gold-theme",
+      "kind": "intentional-add",
+      "why": "黑曜金主题为定制视觉，像素对照时的预期差异源之一。",
+      "anchors": [{ "file": "webview-src/obsidian-gold-theme.ts", "symbol": "" }]
+    },
+    {
+      "id": "usage-by-message-id-cache",
+      "kind": "intentional-add",
+      "why": "usageByMessageId 缓存命中统计为定制数据面。",
+      "anchors": [{ "file": "webview-src/store.ts", "symbol": "usageByMessageId" }]
+    },
+    {
+      "id": "settings-center-dialog-entry",
+      "kind": "product-decision",
+      "why": "SettingsCenterDialog 是否挂菜单入口属产品决策——勿擅自挂载或删除。",
+      "anchors": [
+        { "file": "webview-src/components/SettingsCenter/SettingsCenterDialog.tsx", "symbol": "SettingsCenterDialog" }
+      ]
+    }
+  ]
+}

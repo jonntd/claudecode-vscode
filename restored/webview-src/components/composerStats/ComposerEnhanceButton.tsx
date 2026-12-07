@@ -58,14 +58,16 @@ function ComposerEnhanceButtonImpl({
 
   const handleClick = useCallback(async () => {
     if (running || !onEnhance) return;
-    const now = Date.now();
-    if (now - lastRunRef.current < 1000) return;
-    lastRunRef.current = now;
-
     const trimmed = draftText.trim();
     if (!trimmed) {
       return;
     }
+
+    // 冷却时间戳必须在判空之后写:先盖戳再判空的话,空草稿点一下(本就无反应)会白吃 1 秒冷却,
+    // 紧接着的有效点击也毫无反应。
+    const now = Date.now();
+    if (now - lastRunRef.current < 1000) return;
+    lastRunRef.current = now;
 
     setRunning(true);
     try {

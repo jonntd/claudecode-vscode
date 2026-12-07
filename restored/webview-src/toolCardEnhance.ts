@@ -182,8 +182,27 @@ const CHEVRON_SVG =
   'stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 
 /** 工具名 → 图标类别(同时驱动 CSS 着色与折叠策略) */
+/**
+ * UI 中文显示层(i18n/engine.ts)会翻译工具名文本节点,而本函数随后从 textContent
+ * 反读来判类别 —— 只认英文时中文一律落到默认 "tool",工具卡图标与 data-cds-tool 全降级。
+ * 这里按 zh.ts 的实际译法补一张中文别名表:修反读竞态的同时保留中文化定制
+ * (另一种修法是把这些节点加进 SKIP_TEXT_SELECTOR 不翻译,但那样工具名会永久保持英文)。
+ */
+const TOOL_KIND_ALIASES_ZH: Record<string, string> = {
+  代理: "agent",
+  编辑: "edit",
+  读取: "read",
+  写入: "edit",
+  任务: "agent",
+  工具: "tool",
+};
+
 export function classifyToolKind(rawName: string): string {
-  const n = (rawName || "").trim().toLowerCase();
+  const raw = (rawName || "").trim();
+  if (!raw) return "tool";
+  const zh = TOOL_KIND_ALIASES_ZH[raw];
+  if (zh !== undefined) return zh;
+  const n = raw.toLowerCase();
   if (!n) return "tool";
   if (n.startsWith("mcp") || n.includes("mcp__")) return "mcp";
   switch (n) {

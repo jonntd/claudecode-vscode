@@ -129,6 +129,7 @@ export interface OpenDiffResult {
 }
 
 let typeInterceptor: vscode.Disposable | undefined;
+let typeInterceptorTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * `$tt`：openDiff 主体。onDecision 由调用方（acceptDiff/rejectDiff UI 命令）注入，
@@ -192,8 +193,14 @@ export async function openDiffAndWait(options: {
       vscode.workspace.onWillSaveTextDocument((event) => {
         if (event.document.uri.toString() === rightUri.toString()) {
           let text = event.document.getText();
-          if (heavyEdit && Date.now() - heavyEdit.time < 500) text = heavyEdit.contents;
-          event.waitUntil(Promise.resolve(text));
+          if (heavyEdit && Date.now() - heavyEdit.time < 500) {
+            text = heavyEdit.contents;
+            const lastLine = event.document.lineCount > 0 ? event.document.lineCount - 1 : 0;
+            const endPos = event.document.lineAt(lastLine).range.end;
+            event.waitUntil(Promise.resolve([vscode.TextEdit.replace(new vscode.Range(0, 0, endPos.line, endPos.character), text)]));
+          } else {
+            event.waitUntil(Promise.resolve([] as vscode.TextEdit[]));
+          }
           resolve(text);
         }
       }),
@@ -202,6 +209,10 @@ export async function openDiffAndWait(options: {
 
   // 打开 diff 后 1 秒内拦截 "type" 命令，吞掉首个按键（防止把焦点按键打进 diff 文档）
   let intercepting = true;
+  if (typeInterceptorTimer !== undefined) {
+    clearTimeout(typeInterceptorTimer);
+    typeInterceptorTimer = undefined;
+  }
   if (typeInterceptor) {
     typeInterceptor.dispose();
     typeInterceptor = undefined;
@@ -211,14 +222,23 @@ export async function openDiffAndWait(options: {
       if (intercepting && vscode.window.activeTextEditor?.document.uri.toString() === rightUri.toString()) return;
       return vscode.commands.executeCommand("default:type", args);
     });
-    setTimeout(() => {
+    typeInterceptorTimer = setTimeout(() => {
+      typeInterceptorTimer = undefined;
       intercepting = false;
       if (typeInterceptor) {
         typeInterceptor.dispose();
         typeInterceptor = undefined;
       }
     }, 1000);
-    options.disposables.push(typeInterceptor);
+    options.disposables.push(
+      typeInterceptor,
+      new vscode.Disposable(() => {
+        if (typeInterceptorTimer !== undefined) {
+          clearTimeout(typeInterceptorTimer);
+          typeInterceptorTimer = undefined;
+        }
+      }),
+    );
   } catch (error) {
     logger.warn("Could not register type command interceptor:", error);
   }
@@ -261,7 +281,8 @@ export async function openDiffAndWait(options: {
     };
   });
 
-  const tabClosed = pollUntil(() => !listTabs().some((entry) => isOurDiffTab(entry.tab))).then(() => {
+  let tabPollCancelled = false;
+  const tabClosed = pollUntil(() => tabPollCancelled || !listTabs().some((entry) => isOurDiffTab(entry.tab))).then(() => {
     logger.info("tab_closed", title);
     return {
       content: [
@@ -283,5 +304,9 @@ export async function openDiffAndWait(options: {
 
   const races: Promise<OpenDiffResult>[] = [tabClosed, decision];
   if (vscode.workspace.getConfiguration("files").get<string>("autoSave") === "off") races.push(saved);
-  return Promise.race(races);
+  try {
+    return await Promise.race(races);
+  } finally {
+    tabPollCancelled = true;
+  }
 }

@@ -1,12 +1,8 @@
 /**
  * run-tests —— 全项目测试入口（npm run test）。
  *
- * 门控（顺序执行，任一失败即非零退出）：
- *   1. 后端 tsc（src/，0 错误）
- *   2. webview tsc（webview-src/，0 错误）
- *   3. esbuild 打包 webview 测试 → node --test（渲染烟雾 + 协议功能）
- *   4. esbuild 打包后端测试 → node --test（纯函数）
- *   5. 活类覆盖率 ≥ 90%
+ * 门控清单不在此转述：step() 调用本身就是清单，运行时会逐条打印，
+ * 结尾汇总实际通过/失败数（文字清单曾与实际 step 数漂移，故删除）。
  *
  * 用法：node scripts/run-tests.mjs [--fast]（--fast 跳过覆盖率）
  */
@@ -21,8 +17,10 @@ const require = createRequire(import.meta.url);
 const esbuild = require("esbuild");
 const ROOT = new URL("..", import.meta.url).pathname;
 let failures = 0;
+let gateCount = 0;
 
 function step(name, fn) {
+  gateCount++;
   process.stdout.write(`\n=== ${name} ===\n`);
   try {
     fn();
@@ -78,6 +76,8 @@ step("webview 测试（渲染烟雾 + 协议桥 + 注册表）", () => {
       'import "./overlay.test";',
       'import "./onboarding.test";',
       'import "./engineSurface.test";',
+      'import "./engineEffectCleanup.test";',
+      'import "./launchChannelRace.test";',
       'import "./engineSite.test";',
       'import "./recovered-bAt.test";',
       'import "./recovered-GRe.test";',
@@ -123,6 +123,7 @@ step("webview 测试（渲染烟雾 + 协议桥 + 注册表）", () => {
       'import "./store-usage-cache.test";', // 缓存命中去重与历史回放钉死
       'import "./fileCheckpointReview.test";', // 真实文件快照与 Hunk 审阅 Undo/Redo 钉死
       'import "./cds-uiux-polish.test";', // open-claude-ui 黑曜金主题、Scroll-Driven、上下文阈值、beforematch 钉死
+      'import "./polish-round.test";', // 工程打磨轮次回归钉死
     ].join("\n"),
   );
   esbuild.buildSync({
@@ -270,4 +271,5 @@ assert pct >= 90, f"coverage {pct}% < 90%"
 }
 
 process.stdout.write(`\n${failures === 0 ? "✅ 全部门控通过" : `❌ ${failures} 个门控失败`}\n`);
+process.stdout.write(`   实际执行门控数: ${gateCount}（文字清单已删除，此行为唯一事实来源）\n`);
 process.exit(failures === 0 ? 0 : 1);

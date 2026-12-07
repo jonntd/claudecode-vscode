@@ -25,6 +25,8 @@ export interface NodePersonalProviderConfigRepositoryOptions {
 
 export interface PersonalProviderConfigRecoveryEvent {
   readonly error: unknown;
+  /** invalid=文件无法解析、已降级为空配置;rewrite=规范化回写失败、配置内容未变。 */
+  readonly stage?: "invalid" | "rewrite";
 }
 
 /** 进程内写串行链:并发 update 调用按提交顺序逐个执行,消除 读→读→写→写 交错丢失。 */
@@ -56,17 +58,22 @@ export class NodePersonalProviderConfigRepository implements PersonalProviderCon
 
   async read(): Promise<ProviderConfigLayerSnapshot> {
     this.#assertNotDisposed();
+    let snapshot: ProviderConfigLayerSnapshot;
     try {
-      const snapshot = await this.#readCurrent();
-      this.#observedRevision ??= snapshot.revision;
-      return snapshot;
+      const read = await this.#readFile();
+      snapshot = read.snapshot;
+      // 规范化回写走写链(见 #enqueueCanonicalRewrite):链外回写会用陈旧内容盖掉并发 update。
+      // 回写失败(磁盘满/只读)必须与读失败分开:文件内容没变、也没有降级,
+      // 混进下面的 catch 会让 #recoverInvalidFile 把整份供应商配置在内存里清零。
+      if (read.needsNormalization) {
+        await this.#enqueueCanonicalRewrite().catch((error: unknown) => this.#reportRecovery({ error, stage: "rewrite" }));
+      }
     } catch (error) {
-      const snapshot = this.#recoverInvalidFile(error);
-      this.#observedRevision ??= snapshot.revision;
-      return snapshot;
-    } finally {
-      this.#ensurePolling();
+      snapshot = this.#recoverInvalidFile(error);
     }
+    this.#observedRevision ??= snapshot.revision;
+    this.#ensurePolling();
+    return snapshot;
   }
 
   async update(
@@ -74,7 +81,19 @@ export class NodePersonalProviderConfigRepository implements PersonalProviderCon
   ): Promise<ProviderConfigLayerSnapshot> {
     this.#assertNotDisposed();
     const run = updateModuleChain.then(async () => {
-      const current = await this.#readCurrent();
+      // 纯读:随后的 #write 就是规范形态,读路径的规范化回写在这里多余且在链外。
+      let current: ProviderConfigLayerSnapshot;
+      try {
+        ({ snapshot: current } = await this.#readFile());
+      } catch (error) {
+        // 读路径对坏文件是静默降级(内存空 Overlay + 只写日志),写路径却直接冒 zod 原文 ——
+        // 用户看到"配置正常"但任何保存/激活都失败且无从判断原因。这里给出可行动的说明:
+        // 扩展按设计保留原文件不覆盖,需用户手动修复。
+        throw new Error(
+          `供应商配置文件无法解析(${this.#filePath}),写入已拒绝。` +
+            `扩展按设计保留原文件不覆盖,请手动修复或删除该文件后重试。原始错误: ${String(error)}`,
+        );
+      }
       const next = transform(current);
       const update = Object.freeze({
         providers: next.providers,
@@ -114,18 +133,39 @@ export class NodePersonalProviderConfigRepository implements PersonalProviderCon
     this.#listeners.clear();
   }
 
-  async #readCurrent(): Promise<ProviderConfigLayerSnapshot> {
-    // 多个进程纯读取也争排他锁,慢 IO 会把轮询放大成锁超时。
-    // 正式文件通过同目录临时文件原子替换,纯读可以直接观察已提交的完整文档。
+  /**
+   * 纯读:只读盘解码,不落盘。needsNormalization 表示文件内容不是规范形态。
+   * update() 用这条——它紧接着就 #write 规范形态,读路径的规范化回写在那条路径上纯属多余,
+   * 且发生在写链之外(见 #enqueueCanonicalRewrite 的丢更新说明)。
+   */
+  async #readFile(): Promise<{ snapshot: ProviderConfigLayerSnapshot; needsNormalization: boolean }> {
     const file = await readJsonFileIfExists(this.#filePath);
-    if (file === null) return snapshotFromUpdate(emptyUpdate());
+    if (file === null) return { snapshot: snapshotFromUpdate(emptyUpdate()), needsNormalization: false };
     const update = decodeProviderConfigFile(file.value);
-    if (JSON.stringify(file.value) === JSON.stringify(encodeProviderConfigFile(update))) {
-      return snapshotFromUpdate(update);
-    }
-    // 导入和规范化仍会写盘:文件内容与规范形态不一致时重写为规范形态。
-    await this.#write(update);
-    return snapshotFromUpdate(update);
+    return {
+      snapshot: snapshotFromUpdate(update),
+      needsNormalization: JSON.stringify(file.value) !== JSON.stringify(encodeProviderConfigFile(update)),
+    };
+  }
+
+  /**
+   * 规范化回写排到写链尾。
+   *
+   * 此前 read() 直接在链外 #write:read 读到非规范 v1 → 并发 update 在链上写入 v2 →
+   * read 的比较仍不成立 → 把 v1 的规范形态整份写回 → **v2 丢失**。本模块明确靠 1s 轮询
+   * 观察外部编辑,这个交错真实可达。排进链尾 + 写前重读,保证只在自己确实是最新内容时才回写。
+   */
+  #enqueueCanonicalRewrite(): Promise<void> {
+    const run = updateModuleChain.then(async () => {
+      const file = await readJsonFileIfExists(this.#filePath);
+      if (file === null) return;
+      const update = decodeProviderConfigFile(file.value);
+      if (JSON.stringify(file.value) === JSON.stringify(encodeProviderConfigFile(update))) return;
+      await this.#write(update);
+    });
+    // 链上的失败不能阻断后续写入者;失败只向本次调用者传播。
+    updateModuleChain = run.catch(() => undefined);
+    return run;
   }
 
   async #write(update: ProviderConfigLayerUpdate): Promise<ProviderConfigLayerUpdate> {
@@ -147,7 +187,7 @@ export class NodePersonalProviderConfigRepository implements PersonalProviderCon
   #recoverInvalidFile(error: unknown): ProviderConfigLayerSnapshot {
     // 正式文件无效时必须原样保留,不能备份后覆盖成空配置;本进程仅以内存空
     // Overlay 降级,等待用户修复原文件。
-    this.#reportRecovery({ error });
+    this.#reportRecovery({ error, stage: "invalid" });
     return snapshotFromUpdate(emptyUpdate());
   }
 

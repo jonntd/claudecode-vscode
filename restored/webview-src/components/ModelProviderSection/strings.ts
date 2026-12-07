@@ -35,7 +35,9 @@ export const STR = {
   close: "关闭",
   cancel: "取消",
   confirm: "确认",
-  nextSessionHint: "路由在下次会话启动时生效。",
+  // 如实描述:空闲会话在下一轮对话结束时才重连(后台任务未结束/本轮异常退出时不重连),
+  // 新会话则立即用新路由。不承诺"即刻生效"——那在有后台任务的会话上是假的。
+  nextSessionHint: "已切换。空闲会话将在本轮结束后自动重连，新会话立即生效。",
   noApiKeyWarning: "未设置 API Key — 请求将失败。",
   executableNo: "配置不完整 — 暂无法使用",
   modelEditorTitle: "编辑模型",

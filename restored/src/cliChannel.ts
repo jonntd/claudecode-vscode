@@ -83,12 +83,24 @@ export function launchCliChannel(opts: LaunchCliOptions): LaunchCliResult {
   opts.log(`[cli] spawn ${bin} ${args.join(" ")} (cwd=${opts.cwd})`);
   // GUI 启动的扩展宿主不继承 shell profile 里的 API 代理环境
   // （ANTHROPIC_BASE_URL 等），经登录 shell 启动以补全用户环境。
+  const previous = channels.get(opts.channelId);
+  if (previous && previous !== undefined) {
+    channels.delete(opts.channelId);
+    try {
+      previous.kill("SIGTERM");
+    } catch {
+      // 忽略已退出进程
+    }
+  }
   const shellCmd = `exec ${shellQuote(bin)} ${args.map(shellQuote).join(" ")}`;
   const child = spawn("/bin/zsh", ["-l", "-c", shellCmd], {
     cwd: opts.cwd,
     env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "vscode" },
   });
   channels.set(opts.channelId, child);
+  child.stdin?.on("error", (e: Error) => {
+    opts.log(`[cli] stdin error: ${e.message}`);
+  });
 
   let buf = "";
   let sawResult = false;
@@ -118,14 +130,27 @@ export function launchCliChannel(opts: LaunchCliOptions): LaunchCliResult {
 
   child.on("error", (e: Error) => {
     opts.log(`[cli] spawn error: ${e.message}`);
-    channels.delete(opts.channelId);
+    if (channels.get(opts.channelId) === child) channels.delete(opts.channelId);
+    if (!sawResult) {
+      sawResult = true;
+      opts.pushIo(opts.channelId, {
+        type: "result",
+        subtype: "error_during_execution",
+        uuid: `spawn-err-${Date.now()}`,
+        session_id: opts.resume ?? "",
+        duration_ms: 0,
+        num_turns: 0,
+        usage: {},
+      });
+    }
   });
 
   child.on("exit", (code: number | null) => {
     opts.log(`[cli] exit code=${code}`);
-    channels.delete(opts.channelId);
+    if (channels.get(opts.channelId) === child) channels.delete(opts.channelId);
     // 流意外结束（无 result）时补一个 result，让 webview 结束回合而不挂 busy
     if (!sawResult) {
+      sawResult = true;
       opts.pushIo(opts.channelId, {
         type: "result",
         subtype: code === 0 ? "success" : "error_during_execution",

@@ -180,10 +180,11 @@ export function createBatchedWriter<T>({
       pendingBatch = null;
     }
     if (buffer.length === 0) return;
-    writeOut(buffer);
+    const toWrite = buffer;
     buffer = [];
     bufferedBytes = 0;
     clearTimer();
+    writeOut(toWrite);
   }
 
   /** `f`：按需启动定时刷写。 */

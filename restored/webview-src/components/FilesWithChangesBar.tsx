@@ -464,8 +464,16 @@ export function FilesWithChangesBar({ session, context }: FilesWithChangesBarPro
     );
   }
 
+  // 当会话正在执行且并非等待权限审批时，禁止文件审阅写盘动作（防 Revert-vs-AI TOCTOU 竞争）
+  const hasPendingPermission = changes.some((c) => Boolean(c.request));
+  const reviewActionsLocked = isSessionBusy && !hasPendingPermission;
+
   // 发送物理回滚请求
-  const sendRevertRequest = async (itemsToRevert: FileChangeItem[]) => {
+  const sendRevertRequest = async (itemsToRevert: FileChangeItem[]): Promise<boolean> => {
+    if (isSessionBusy && !itemsToRevert.some((c) => Boolean(c.request))) {
+      showTransientNotice("AI 正在执行修改，请等待本轮结束后再撤回");
+      return false;
+    }
     for (const item of itemsToRevert) {
       if (item.request && typeof item.request.reject === "function") {
         try {
@@ -493,14 +501,26 @@ export function FilesWithChangesBar({ session, context }: FilesWithChangesBarPro
         res = await session.connection.sendRequest({ type: "revert_file_changes", changes: revertPayload });
       }
       syncReviewFlags(res);
+      const results = (res as { results?: Array<{ reverted?: boolean; error?: string }> } | undefined)?.results;
+      if (Array.isArray(results) && results.length > 0 && results.every((r) => r.reverted === false)) {
+        const errText = results.find((r) => typeof r.error === "string" && r.error.length > 0)?.error;
+        showTransientNotice(errText ?? "撤回未完成，请稍后重试");
+        return false;
+      }
       showTransientNotice("已撤回修改，可点「撤销」恢复");
+      return true;
     } catch (err) {
       console.error("Failed to revert file changes:", err);
+      return false;
     }
   };
 
   // 发送接受请求
-  const sendAcceptRequest = async (itemsToAccept: FileChangeItem[]) => {
+  const sendAcceptRequest = async (itemsToAccept: FileChangeItem[]): Promise<boolean> => {
+    if (isSessionBusy && !itemsToAccept.some((c) => Boolean(c.request))) {
+      showTransientNotice("AI 正在执行修改，请等待本轮结束后再确认保留");
+      return false;
+    }
     for (const item of itemsToAccept) {
       if (item.request && typeof item.request.accept === "function") {
         try {
@@ -522,29 +542,36 @@ export function FilesWithChangesBar({ session, context }: FilesWithChangesBarPro
         res = await session.connection.sendRequest({ type: "accept_file_changes", changes: acceptPayload });
       }
       syncReviewFlags(res);
+      const typed = res as { success?: boolean; error?: string } | undefined;
+      if (typed && typed.success === false) {
+        showTransientNotice(typed.error ?? "保留操作未完成，请稍后重试");
+        return false;
+      }
       showTransientNotice("已保留修改，可点「撤销」恢复审阅");
+      return true;
     } catch (err) {
       console.error("Failed to accept file changes:", err);
+      return false;
     }
   };
 
   // 批量接受所有变更
   const handleAcceptAll = async () => {
-    await sendAcceptRequest(changes);
-    markDismissed(changesSignature);
+    const ok = await sendAcceptRequest(changes);
+    if (ok) markDismissed(changesSignature);
   };
 
   // 批量拒绝所有变更（真实执行物理文件还原）
   const handleRejectAll = async () => {
-    await sendRevertRequest(changes);
-    markDismissed(changesSignature);
+    const ok = await sendRevertRequest(changes);
+    if (ok) markDismissed(changesSignature);
   };
 
   // 单文件拒绝回滚
   const handleRevertSingle = async (e: React.MouseEvent, item: FileChangeItem) => {
     e.stopPropagation();
-    await sendRevertRequest([item]);
-    setIndividuallyRevertedPaths((prev) => [...prev, item.filePath]);
+    const ok = await sendRevertRequest([item]);
+    if (ok) setIndividuallyRevertedPaths((prev) => [...prev, item.filePath]);
   };
 
   // 点击单文件在编辑器中打开文件或 Diff 比对
@@ -663,8 +690,9 @@ export function FilesWithChangesBar({ session, context }: FilesWithChangesBarPro
             <button
               type="button"
               className="revert-item-btn"
+              disabled={reviewActionsLocked}
               onClick={(e) => handleRevertSingle(e, item)}
-              title={`Revert changes in ${item.fileName}`}
+              title={reviewActionsLocked ? "AI 正在执行修改，请等待本轮完成后再撤回" : `Revert changes in ${item.fileName}`}
               style={{
                 background: "transparent",
                 border: "1px solid var(--app-input-border, var(--vscode-input-border, rgba(212, 175, 55, 0.25)))",
@@ -672,7 +700,8 @@ export function FilesWithChangesBar({ session, context }: FilesWithChangesBarPro
                 color: "var(--app-secondary-foreground, var(--vscode-descriptionForeground))",
                 fontSize: "11px",
                 padding: "2px 6px",
-                cursor: "pointer",
+                cursor: reviewActionsLocked ? "not-allowed" : "pointer",
+                opacity: reviewActionsLocked ? 0.5 : undefined,
                 marginLeft: "8px",
                 transition: "opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease",
                 flexShrink: 0,
@@ -765,15 +794,17 @@ export function FilesWithChangesBar({ session, context }: FilesWithChangesBarPro
           {canUndo && (
             <button className="cds-inline-btn"
               type="button"
+              disabled={isSessionBusy}
               onClick={handleUndoReview}
-              title="撤销上次保留或撤回操作"
+              title={isSessionBusy ? "AI 正在执行修改，请等待本轮完成后再撤销" : "撤销上次保留或撤回操作"}
               style={{
                 background: "var(--app-secondary-button-background, var(--vscode-button-secondaryBackground, transparent))",
                 border: "none",
                 color: "var(--app-secondary-button-foreground, var(--vscode-button-secondaryForeground, var(--app-secondary-foreground, var(--vscode-descriptionForeground))))",
                 fontSize: "12px",
                 fontWeight: 500,
-                cursor: "pointer",
+                cursor: isSessionBusy ? "not-allowed" : "pointer",
+                opacity: isSessionBusy ? 0.5 : 1,
                 padding: "4px 8px",
                 borderRadius: "6px",
               }}
@@ -784,15 +815,17 @@ export function FilesWithChangesBar({ session, context }: FilesWithChangesBarPro
           {canRedo && (
             <button className="cds-inline-btn"
               type="button"
+              disabled={isSessionBusy}
               onClick={handleRedoReview}
-              title="重做上次被撤销的操作"
+              title={isSessionBusy ? "AI 正在执行修改，请等待本轮完成后再重做" : "重做上次被撤销的操作"}
               style={{
                 background: "var(--app-secondary-button-background, var(--vscode-button-secondaryBackground, transparent))",
                 border: "none",
                 color: "var(--app-secondary-button-foreground, var(--vscode-button-secondaryForeground, var(--app-secondary-foreground, var(--vscode-descriptionForeground))))",
                 fontSize: "12px",
                 fontWeight: 500,
-                cursor: "pointer",
+                cursor: isSessionBusy ? "not-allowed" : "pointer",
+                opacity: isSessionBusy ? 0.5 : 1,
                 padding: "4px 8px",
                 borderRadius: "6px",
               }}
@@ -802,20 +835,23 @@ export function FilesWithChangesBar({ session, context }: FilesWithChangesBarPro
           )}
           <button
             type="button"
+            disabled={reviewActionsLocked}
             onClick={handleRejectAll}
+            title={reviewActionsLocked ? "AI 正在执行修改，请等待本轮完成后再撤回" : undefined}
             style={{
               background: "var(--app-secondary-button-background, var(--vscode-button-secondaryBackground, transparent))",
               border: "none",
               color: "var(--app-secondary-button-foreground, var(--vscode-button-secondaryForeground, var(--app-secondary-foreground, var(--vscode-descriptionForeground))))",
               fontSize: "12px",
               fontWeight: 500,
-              cursor: "pointer",
+              cursor: reviewActionsLocked ? "not-allowed" : "pointer",
+              opacity: reviewActionsLocked ? 0.5 : 1,
               padding: "4px 10px",
               borderRadius: "6px",
               transition: "background 0.15s ease, color 0.15s ease",
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.background = "var(--app-secondary-button-hover-background, var(--vscode-button-secondaryHoverBackground, rgba(128,128,128,0.16)))";
+              if (!reviewActionsLocked) e.currentTarget.style.background = "var(--app-secondary-button-hover-background, var(--vscode-button-secondaryHoverBackground, rgba(128,128,128,0.16)))";
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.background = "var(--app-secondary-button-background, var(--vscode-button-secondaryBackground, transparent))";
@@ -826,14 +862,17 @@ export function FilesWithChangesBar({ session, context }: FilesWithChangesBarPro
 
           <button
             type="button"
+            disabled={reviewActionsLocked}
             onClick={handleAcceptAll}
+            title={reviewActionsLocked ? "AI 正在执行修改，请等待本轮完成后再保留" : undefined}
             style={{
               background: "var(--app-button-background, var(--vscode-button-background, var(--brand, #c6613f)))",
               border: "none",
               color: "var(--app-button-foreground, var(--vscode-button-foreground, #ffffff))",
               fontSize: "12px",
               fontWeight: 600,
-              cursor: "pointer",
+              cursor: reviewActionsLocked ? "not-allowed" : "pointer",
+              opacity: reviewActionsLocked ? 0.5 : 1,
               padding: "4px 12px",
               borderRadius: "6px",
               transition: "background 0.15s ease",

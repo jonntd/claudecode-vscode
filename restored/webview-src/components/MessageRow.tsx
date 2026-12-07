@@ -1522,7 +1522,7 @@ export interface RowExtras {
   readOnly?: boolean;
   held?: boolean;
   busy?: boolean;
-  thinkingTokenEstimate?: number;
+  thinkingTokenEstimate?: { readonly value?: number } | number;
 }
 
 /* 单类样式模块：q1（ZQjaqw） */
@@ -4680,7 +4680,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
               context={context}
               areThinkingBlocksExpanded={areThinkingBlocksExpanded}
               setAreThinkingBlocksExpanded={setAreThinkingBlocksExpanded}
-              liveThinkingTokenEstimate={session.thinkingTokenEstimate as number | undefined}
+              liveThinkingTokenEstimate={session.thinkingTokenEstimate as { readonly value?: number } | undefined}
               engineCard={card?.card}
             />
           );

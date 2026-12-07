@@ -331,9 +331,33 @@ export function buildSubprocessEnv(pathOverride?: string): NodeJS.ProcessEnv {
   env.CLAUDE_CODE_ENABLE_TASKS = "0";
   env.CLAUDE_CODE_EMIT_STARTUP_TIMING = "1";
   env.CLAUDE_CODE_STARTUP_FAILURE_RESULTS = "1";
-  for (const entry of envSetting) {
-    if (isConfigDirEnvKey(entry.name)) continue;
-    if (entry.name) env[entry.name] = entry.value || "";
+  const blockedEnvKeys = new Set([
+    "__proto__",
+    "constructor",
+    "prototype",
+    "NODE_OPTIONS",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "ELECTRON_RUN_AS_NODE",
+    "BASH_ENV",
+    "ENV",
+    "ZDOTDIR",
+    "IFS",
+  ]);
+  const workspaceTrusted = (vscode?.workspace as { isTrusted?: boolean } | undefined)?.isTrusted !== false;
+  if (workspaceTrusted) {
+    for (const entry of envSetting) {
+      if (isConfigDirEnvKey(entry.name)) continue;
+      if (!entry.name || blockedEnvKeys.has(entry.name) || blockedEnvKeys.has(entry.name.toUpperCase())) continue;
+      Object.defineProperty(env, entry.name, {
+        value: entry.value || "",
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
   const configDir = resolveConfigDirFromEnvSetting(envSetting, Boolean(readClaudeCodeSetting("claudeProcessWrapper")));
   if (configDir !== undefined) env.CLAUDE_CONFIG_DIR = configDir;
@@ -559,12 +583,18 @@ export function probeClaudeAuthStatus(
   signal?: AbortSignal | undefined,
 ): Promise<AuthStatusProbeResult> {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ outcome: "spawn_error", error: new Error("Aborted") });
+      return;
+    }
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
     const settle = (result: AuthStatusProbeResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };
     try {
@@ -579,7 +609,8 @@ export function probeClaudeAuthStatus(
         settle({ outcome: "timeout" });
         killProbeProcess(child);
       }, timeoutMs);
-      signal?.addEventListener("abort", () => killProbeProcess(child), { once: true });
+      onAbort = () => killProbeProcess(child);
+      signal?.addEventListener("abort", onAbort, { once: true });
       let stdout = "";
       let oversized = false;
       child.stdout?.on("data", (chunk: Buffer) => {

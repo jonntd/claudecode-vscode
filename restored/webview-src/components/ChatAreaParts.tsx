@@ -1350,14 +1350,20 @@ export function EngineAbovePrompt(props: {
     };
   }, [available]);
   // composer 委托：draft 读写交给插件面板（setComposer 生命周期随挂载）
+  // 原体 @280256-280260 的三个回调**每次调用现读 s.current**。还原版把它们绑在 effect
+  // 首跑的快照上,而 deps [store, composer] 都是稳定引用 → effect 只跑一次,快照永不刷新:
+  // composer 未挂载/事后卸载时插件面板侧委托永远坏掉(isWritable 谎报可写、write 静默丢字、
+  // read 恒返回空草稿)。另外实参声明域含 null(useRef<X|null>(null)),而守卫写的是
+  // !== undefined → 对 null 为真。
   useEffect(() => {
-    const composerApi = composer.current as
+    const live = () => composer.current as
       | { readDraft?: () => unknown; isWritable?: () => boolean; fillFromPlugin?: (v: unknown) => void }
+      | null
       | undefined;
     store.setComposer({
-      read: () => composerApi?.readDraft?.() ?? { text: "", cursor: 0 },
-      isWritable: () => composerShownRef.current && composerApi !== undefined && !composingRef.current,
-      write: (v: unknown) => composerApi?.fillFromPlugin?.(v),
+      read: () => live()?.readDraft?.() ?? { text: "", cursor: 0 },
+      isWritable: () => composerShownRef.current && live() != null && !composingRef.current,
+      write: (v: unknown) => live()?.fillFromPlugin?.(v),
     });
     return () => store.setComposer(undefined);
   }, [store, composer]);
@@ -1953,7 +1959,9 @@ function Rfe(
   record.state.value = {
     ...state,
     thread: [...state.thread, { id: sideQuestionIdCounter++, item }].slice(-Afe),
-    pending: pendingQuestion === item.question && item.kind !== "cancelled" ? state.pending : state.pending,
+    // 原体 @193216:命中的那条要清成 null,否则 pending 永不清位、"Answering…" 挂起块永驻。
+    // 还原版两分支同值(都取 state.pending),等价于从不生效。
+    pending: pendingQuestion === item.question && item.kind !== "cancelled" ? null : state.pending,
   };
   eq(session, record);
 }
@@ -3017,8 +3025,8 @@ export function StartupAnnouncement({ session }: { session: unknown }): ReactNod
   );
 }
 
-/** FAt —— 公告关闭计数 signal（Le 最小等价；dismiss 时 ++ 触发 BAt 重读） */
-export const startupAnnouncementTick: { value: number } = { value: 0 };
+/** FAt @281121 —— 公告关闭计数 signal（原版 Le(0) 真信号；dismiss 时 ++ 触发 BAt 重读） */
+export const startupAnnouncementTick = new StoreSignal<number>(0);
 
 /** BAt @281122 —— ChatArea 空态是否让位给启动公告 */
 export function startupAnnouncementPending(session: unknown): boolean {

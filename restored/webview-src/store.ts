@@ -85,6 +85,9 @@ export function useSignals(): void {
   const subsRef = useRef<Map<StoreSignal<unknown>, () => void> | null>(null);
   const fresh = new Set<StoreSignal<unknown>>();
   activeTracker = fresh;
+  queueMicrotask(() => {
+    if (activeTracker === fresh) activeTracker = null;
+  });
   useLayoutEffect(() => {
     activeTracker = null;
     for (const sig of fresh) seenRef.current.add(sig);
@@ -1693,11 +1696,15 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
     if (JSON.stringify(e) === dismissedSettingsErrorsKey.value) return [];
     return e;
   }, [configSig, dismissedSettingsErrorsKey]);
+  const sessionDisposables: Array<() => void> = [];
+  let sessionDisposed = false;
   // 原体 @3773062（xn tracked）：错误清空后自动复位 dismissal。
-  configSig.subscribe(() => {
-    const e = ((configSig.peek()?.claudeSettings as Record<string, unknown> | undefined)?.errors ?? []) as unknown[];
-    if (e.length === 0 && dismissedSettingsErrorsKey.peek()) dismissedSettingsErrorsKey.value = null;
-  });
+  sessionDisposables.push(
+    configSig.subscribe(() => {
+      const e = ((configSig.peek()?.claudeSettings as Record<string, unknown> | undefined)?.errors ?? []) as unknown[];
+      if (e.length === 0 && dismissedSettingsErrorsKey.peek()) dismissedSettingsErrorsKey.value = null;
+    }),
+  );
   // 原体 @3764124/3764221：ultracodeAvailable/ultracodeActive 派生（点亮源 =
   // reportedUltracodeAvailable，写入位 = adoptAppliedEffort/setModel）。
   const ultracodeAvailableSig = derivedFrom<boolean>(() => reportedUltracodeAvailable.value === true, [reportedUltracodeAvailable]);
@@ -1709,8 +1716,19 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
   let claudeChannelId: string | undefined;
   /** 通道 id 的响应式镜像（引擎管理器按它挂载/卸载；原 channelId Signal） */
   const claudeChannelIdSignal = sig<string | undefined>(undefined);
+  let channelScopedUnsubs: Array<() => void> = [];
+  const detachChannelScopedSubs = (): void => {
+    while (channelScopedUnsubs.length > 0) channelScopedUnsubs.pop()!();
+  };
+  let ensureEngineSurfaceFn: (() => EngineSurfaceManager) | undefined;
   const setChannel = (value: string | undefined): void => {
     claudeChannelId = value;
+    if (value !== undefined && !sessionDisposed) {
+      attachChannelScopedSubs();
+      ensureEngineSurfaceFn?.();
+    } else if (value === undefined) {
+      detachChannelScopedSubs();
+    }
     if (claudeChannelIdSignal.peek() !== value) claudeChannelIdSignal.value = value;
   };
   /* ── 按通道派生的会话信号（批次 X 审计 2026-11-21 补链）──
@@ -1725,7 +1743,8 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
    * （connection 层 ConnSignal 渲染期不可追踪），故以「订阅回写 StoreSignal」等价
    * 实现派生（store 级 autoModeAvailability 镜像同型）——此前三 McpState/
    * proactiveSuggestions/awsAuthInProgress 恒初值 → Chrome/Debugger/Jupyter 横幅、
-   * EmptyState 建议 pill、AWS 认证卡(ChatArea.tsx:2402-2406)永不随推送刷新。 */
+   * EmptyState 建议 pill、AWS 认证卡(ChatArea.tsx:2402-2406)永不随推送刷新。
+   * 生命周期优化：按通道 Map 订阅仅在会话持有通道时挂接，list 行零额外订阅，dispose 全量退订。 */
   const syncChannelDerivedSignals = (): void => {
     const t = claudeChannelId;
     const chrome = connection.chromeMcpStateByChannel.peek();
@@ -1738,13 +1757,29 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
     proactiveSuggestions.value = !suggestions || t === undefined ? [] : (suggestions.get(t) ?? []);
     awsAuthInProgress.value = connection.awsAuthInProgress.peek();
   };
-  connection.chromeMcpStateByChannel.subscribe(syncChannelDerivedSignals);
-  connection.debuggerMcpStateByChannel.subscribe(syncChannelDerivedSignals);
-  connection.jupyterMcpStateByChannel.subscribe(syncChannelDerivedSignals);
-  connection.proactiveSuggestionsByChannel.subscribe(syncChannelDerivedSignals);
-  connection.awsAuthInProgress.subscribe(syncChannelDerivedSignals);
-  claudeChannelIdSignal.subscribe(syncChannelDerivedSignals);
+  const attachChannelScopedSubs = (): void => {
+    if (channelScopedUnsubs.length > 0 || sessionDisposed) return;
+    channelScopedUnsubs = [
+      connection.chromeMcpStateByChannel.subscribe(syncChannelDerivedSignals),
+      connection.debuggerMcpStateByChannel.subscribe(syncChannelDerivedSignals),
+      connection.jupyterMcpStateByChannel.subscribe(syncChannelDerivedSignals),
+      connection.proactiveSuggestionsByChannel.subscribe(syncChannelDerivedSignals),
+    ];
+  };
+  sessionDisposables.push(
+    connection.awsAuthInProgress.subscribe(() => {
+      awsAuthInProgress.value = connection.awsAuthInProgress.peek();
+    }),
+    claudeChannelIdSignal.subscribe(syncChannelDerivedSignals),
+  );
   syncChannelDerivedSignals();
+  /** 原 @195050 thinkingTokenEstimate = Le(void 0) —— 思考实时估算 token 信号 + @195295 失活清零 */
+  const thinkingTokenEstimate = sig<number | undefined>(undefined);
+  sessionDisposables.push(
+    busy.subscribe(() => {
+      if (!busy.peek()) thinkingTokenEstimate.value = undefined;
+    }),
+  );
   /** 引擎面板管理器（原 @3770377：host==="vscode" 时创建） */
   let engineSurface: EngineSurfaceManager | undefined;
   /** 日志行插入边界（原 replayInsertIndex） */
@@ -2174,6 +2209,15 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
   };
   const processFrame = (frame: Record<string, unknown>): void => {
     const type = frame.type as string;
+    // 原体 pKe @193229 + processMessage @198768-198771：实时 thinking_tokens 估算写入信号
+    if (
+      type === "system" &&
+      frame.subtype === "thinking_tokens" &&
+      typeof frame.estimated_tokens === "number"
+    ) {
+      thinkingTokenEstimate.value = frame.estimated_tokens;
+      return;
+    }
     // 引擎面板先行拦截（原 processIncomingMessage @3843306：ui_* 推送消费掉、不再进常规管道）
     if (engineSurface !== undefined) {
       const push = parseEnginePush(frame as Record<string, any>);
@@ -2594,17 +2638,19 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
    *    shiftIndicesPastEvicted @3801188 / Nh @3570227）── */
   // 原 userDialogResolved 消费者 @3770103（会话构造期订阅）——dialog 解析后按
   // retractedMessageUuids 逐出 transcript 行；fable overage 弹层一次性置位。
-  connection.userDialogResolved.subscribe((r) => {
-    if (r.channelId !== claudeChannelId) return;
-    if (r.dialogKind === "fable_overage_consent_prompt") {
-      hasShownFableOverageNotification = true;
-      return;
-    }
-    if (r.dialogKind !== "refusal_fallback_prompt") return;
-    const uuids = retractedUuidsOf(r.payload);
-    const next = evictRetractedMessages(messages.value, uuids, "dialog_resolution");
-    if (next !== messages.value) messages.value = next;
-  });
+  sessionDisposables.push(
+    connection.userDialogResolved.subscribe((r) => {
+      if (r.channelId !== claudeChannelId) return;
+      if (r.dialogKind === "fable_overage_consent_prompt") {
+        hasShownFableOverageNotification = true;
+        return;
+      }
+      if (r.dialogKind !== "refusal_fallback_prompt") return;
+      const uuids = retractedUuidsOf(r.payload);
+      const next = evictRetractedMessages(messages.value, uuids, "dialog_resolution");
+      if (next !== messages.value) messages.value = next;
+    }),
+  );
   // Nh @3570227 —— 谓词计数
   const countMatching = (e: ChatMessage[], t: (row: ChatMessage) => boolean): number => {
     let n = 0;
@@ -2685,10 +2731,27 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
   // rereadAppliedSettings({model: provisional}) @198483 的实参源。
   let modelSelectionProvisional = false;
 
-  const launchChannel = async (): Promise<string> => {
+  // 有意添加(非原版):启动去重。原幂等守卫靠 `streams.has(claudeChannelId)`,但
+  // streams.set 发生在下方 `await Promise.resolve()` 之后 —— 同一微任务批次内的第二个
+  // 调用者(boot 时 preloadConnection 的两个 then 回调 / 同批两个 sessionQuery)会看到
+  // claudeChannelId 已置而 streams 还空 → 守卫失效 → 拉起第二个 CLI 进程,败者成孤儿
+  // 通道(其帧被 readChannel 的 `channel !== claudeChannelId` 静默丢弃 → 消息发进孤儿、
+  // 界面永不回复)。用 in-flight promise 把守卫变成原子的。
+  let launchInFlight: Promise<string> | undefined;
+
+  const launchChannel = (): Promise<string> => {
     // 原体 @196377-196381 launchClaude 首行幂等：已有通道直接返回（boot 中
     // preloadConnection 于 activeSession 效应每次触发都会调，双跑/双会话激活不重发）。
-    if (claudeChannelId !== undefined && connection.streams.has(claudeChannelId)) return claudeChannelId;
+    if (claudeChannelId !== undefined && connection.streams.has(claudeChannelId)) return Promise.resolve(claudeChannelId);
+    if (launchInFlight !== undefined) return launchInFlight;
+    const run = doLaunchChannel().finally(() => {
+      if (launchInFlight === run) launchInFlight = undefined;
+    });
+    launchInFlight = run;
+    return run;
+  };
+
+  const doLaunchChannel = async (): Promise<string> => {
     const chId = `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     setChannel(chId);
     turnComplete = true;
@@ -2716,6 +2779,9 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
     // 微任务调度（engineSurface.createEffect @105-135，文件外）→ 此处让出一个微任务
     // 位引擎问询先出站，与原版线序 1:1。
     await Promise.resolve();
+    // 让出期间若本次启动已被取代(restart 拆通道清空 / 另一次启动接管),放弃出站 ——
+    // 否则会给一个已死的 chId 拉起孤儿 CLI 进程。
+    if (claudeChannelId !== chId) return chId;
     connection.launchClaude(chId, cwdValue, {
       resume,
       permissionMode: permissionMode.peek(),
@@ -3298,6 +3364,7 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
     teleportedFromSessionId,
     teleportedCountSkipsMetaRows,
     remoteStatus,
+    thinkingTokenEstimate,
     // 原 transcriptOnDisk 实例属性（非信号）@195664 —— 闭包镜像转发（fromServer/
     // mergeServerSessions 外部写经 setter 落到 transcriptOnDiskFlag）；loadFromServer
     // 据此决定 getSession purpose
@@ -3324,9 +3391,13 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
     interruptReason: sig<unknown>(undefined),
     // 常量派生（深层语义未还原的置安全默认）
     heldElsewhere: sig(false),
+    // 原体 @194929-194934 是计算信号,谓词为
+    //   type === "user" || (type === "assistant" && isSynthetic !== true)
+    // 还原版丢了 user 分支、又多了 busy —— 有 user 行无 assistant 行时判错。
+    // 消费点 ChatArea(≡ 原版 @304592)。
     hasPromptOrReply: {
       get value() {
-        return messages.peek().some((m) => m.type === "assistant" && !m.isSynthetic) || busy.peek();
+        return messages.value.some((m) => m.type === "user" || (m.type === "assistant" && m.isSynthetic !== true));
       },
     },
     // 会话能力（深层开关默认关）
@@ -3376,6 +3447,7 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
         return;
       } catch (d) {
         if (modelSelection.value === model.value) {
+          modelSelection.value = prevModelSelection;
           if (reportedUltracodeAvailable.peek() === undefined) reportedUltracodeAvailable.value = prevReportedUltracode;
           (session.lastServedModel as StoreSignal<string | null | undefined>).value = prevLastServed;
           refusalFallbackNotice.value = prevRefusalNotice;
@@ -3487,14 +3559,17 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
         if (claudeChannelId === undefined) void launchChannel();
         isLoading.value = false;
       })();
-      const wrapped = p.catch(() => {
-        // 原体 @195981-195993:失败 → isLoading 归位 + 未加载过则 loadFailed=true
-        isLoading.value = false;
-        if (!loaded) {
-          loadFailed.value = true;
-          loadingPromiseRef.current = undefined;
-        }
-      });
+      const wrapped = p
+        .catch(() => {
+          // 原体 @195981-195993:失败 → isLoading 归位 + 未加载过则 loadFailed=true
+          isLoading.value = false;
+          if (!loaded) {
+            loadFailed.value = true;
+          }
+        })
+        .finally(() => {
+          if (loadingPromiseRef.current === wrapped) loadingPromiseRef.current = undefined;
+        });
       loadingPromiseRef.current = wrapped;
       return wrapped;
     },
@@ -3519,6 +3594,8 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
         connection.closeChannel(old);
         setChannel(undefined);
       }
+      // 清 in-flight:否则重启会复用刚被本次拆掉的旧启动(其 chId 已关),拿回一个死通道。
+      launchInFlight = undefined;
       void launchChannel();
     },
     // 原体 @3838218 openFeedbackDialog(e,t)：feedbackDisabled 拦截（弹 Xfe 通知不开窗）
@@ -3570,6 +3647,16 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
     getUsage: async () => {
       try {
         return await channelQuery({ type: "get_usage" });
+      } catch {
+        return {};
+      }
+    },
+    // 原体门面 @197121-197125(与紧邻的 getUsage @197126 同族):connection.getContextUsage
+    // 与宿主 case 都早已就绪,唯独会话门面漏了这个方法 → 调用点取到 undefined 直接调用,
+    // /context 对话框打开即 TypeError 且停在 "Loading context usage…"。
+    getContextUsage: async () => {
+      try {
+        return await channelQuery({ type: "get_context_usage" });
       } catch {
         return {};
       }
@@ -3747,7 +3834,14 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
       if (!reply?.browsers) throw Error(reply?.error ?? "No browsers were returned");
       return reply.browsers;
     },
-    selectChromeBrowser: (deviceId: string) => void channelQuery({ type: "select_chrome_browser", deviceId }).catch(() => {}),
+    // 原体 @179320-179324:返回解包后的响应、错误上抛。此前 void + .catch(()=>{}) 吞掉一切
+    // → ChromeDialog 的 catch 分支("Couldn't switch browser: …")与回退永不按设计工作,
+    // 切换失败时界面仍显示 "Now using browser …" 成功提示。宿主失败走 {error} 信封(不 reject)。
+    selectChromeBrowser: async (deviceId: string) => {
+      const reply = (await channelQuery({ type: "select_chrome_browser", deviceId })) as { name?: unknown; error?: string };
+      if (reply?.error) throw Error(reply.error);
+      return reply?.name;
+    },
     getSandboxDialog: async () => {
       const reply = (await sessionQuery({ type: "get_sandbox_dialog" })) as { dialog?: unknown; error?: string };
       if (!reply?.dialog) throw Error(reply?.error ?? "No sandbox dialog was returned");
@@ -3973,13 +4067,39 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
     // (宿主 :6227 仅 userInitiated 时 persistDefaultPermissionMode);此前载荷缺键
     // → 恒 undefined → 权限模式变更永不持久化为默认值。FromPermissionRequest 路径
     // (本文件另一处)原版即 false,已正确。
-    setPermissionMode: (mode: string, _announce: boolean, userInitiated?: boolean) => {
+    // 原体 @197401-197411:第 4 参 opts.requireVerdict 为真且推不出去 → 返回 "noPush",
+    // 且**不改本地模式**。此前门面既无第 4 参也无返回值,调用点的 verdict 分支
+    // (ChatAreaParts 的 noPush 早退)全成死代码:点 "Yes, set auto mode as my default"
+    // 时若通道未连上,本地权限模式被改成 auto 却既不回滚也不提示,nudge 卡照常消失。
+    // 注:调用点还判了 verdict === "refused",但原版本函数只产出 "noPush"
+    // (全文件 "refused" 的 9 处均属另一个 intent outcome 概念),故不臆造该出口。
+    setPermissionMode: async (mode: string, announce: boolean, userInitiated?: boolean, opts?: { requireVerdict?: boolean }) => {
+      const pushable = claudeChannelId !== undefined && connection.state.value === "connected";
+      if (opts?.requireVerdict && !pushable) return "noPush";
       permissionModeFromDefaultFallback.set(false);
       permissionMode.value = mode;
-      void sessionQuery({ type: "set_permission_mode", mode, userInitiated: userInitiated ?? true }).catch(() => {});
+      // 原体 @197459:!c || !connection || !announce(第 2 参)→ "noPush"
+      if (opts?.requireVerdict && (claudeChannelId === undefined || !announce)) return "noPush";
+      try {
+        return await sessionQuery({ type: "set_permission_mode", mode, userInitiated: userInitiated ?? true });
+      } catch {
+        return "noPush";
+      }
     },
-    requestAdminLimitIncrease: () => {},
-    dismissUsageLimitGrace: () => {},
+    // 原体 @198233-198238:未连接/无通道时直接返回,否则发请求并吞错。
+    // 此前空桩 → 限流横幅的 "Request more" 入口点击只打埋点、零出站。
+    // 宿主 case 在 cliBridgeManager(request_admin_limit_increase),只读信封 channelId、无载荷键。
+    requestAdminLimitIncrease: () => {
+      if (claudeChannelId === undefined) return;
+      void channelQuery({ type: "request_admin_limit_increase" }).catch(() => {});
+    },
+    // 原体 @196498-196501:置 "dismissed" 后连带关掉限流横幅。
+    // 配套防重入(下方 setUsageLimitGrace 的 t === "dismissed" 早退)与 sig 枚举早已就位,
+    // 只缺写面 → grace 横幅关不掉,ChatComposer 的 case "dismissed" 分支成死代码。
+    dismissUsageLimitGrace: () => {
+      usageLimitGrace.value = "dismissed";
+      session.dismissRateLimitWarning();
+    },
     // 原体 @3800091 dismissRateLimitWarning：当前键可 dismiss 时记入
     // dismissedRateLimitKeys（同键不再重现），清 frameRateLimitWarning + banner key。
     // 此前空桩 → ChatComposer.tsx:5417 关闭横幅无效果（审计 2026-11-21）。
@@ -4153,54 +4273,69 @@ function createSessionObject(connection: PanelConnection, context: HostContext):
     replayInsertIndex = pruned.boundary;
   };
 
-  engineSurface = new EngineSurfaceManager({
-    channelId: claudeChannelIdSignal,
-    // served/named/kept 用值去重派生 computedFrom（原 Bn 变更语义 @177540-177556）：
-    // engine_surface_state 推送整 Map 替换,本通道值未变时原版 computed 版本不进、
-    // 引擎 effect 不重跑;derivedFrom 无值门 → available:false 推送后 effect 重跑
-    // （served 已定义 → 不再问,但 takeNames/reset 之类副作用照跑）且其他会话的
-    // served 仍 undefined 时会重问 → engine_ui_state 三发(真 Chrome 插桩 2026-11-21)。
-    served: computedFrom(
-      () => {
-        // 树渲染管线（pf/GTt/uy）尚未落地前一律按「本会话不提供 mods 绘制」处理：
-        // 原版 rowStanding 在 served===false 时直接返回 "free"，工具行/助手行保持内置渲染，
-        // 不会卡在 toolRowHeld 占位（能报 mods 能力的 CLI 会推 available:true）。
-        if (!ENGINE_TREE_RENDER_READY) return false;
-        const channel = claudeChannelIdSignal.peek();
-        return channel === undefined ? undefined : connection.engineSurfaceServed.value.get(channel);
+  const ensureEngineSurface = (): EngineSurfaceManager => {
+    if (engineSurface !== undefined) return engineSurface;
+    engineSurface = new EngineSurfaceManager({
+      channelId: claudeChannelIdSignal,
+      // served/named/kept 用值去重派生 computedFrom（原 Bn 变更语义 @177540-177556）：
+      // engine_surface_state 推送整 Map 替换,本通道值未变时原版 computed 版本不进、
+      // 引擎 effect 不重跑;derivedFrom 无值门 → available:false 推送后 effect 重跑
+      // （served 已定义 → 不再问,但 takeNames/reset 之类副作用照跑）且其他会话的
+      // served 仍 undefined 时会重问 → engine_ui_state 三发(真 Chrome 插桩 2026-11-21)。
+      served: computedFrom(
+        () => {
+          // 树渲染管线（pf/GTt/uy）尚未落地前一律按「本会话不提供 mods 绘制」处理：
+          // 原版 rowStanding 在 served===false 时直接返回 "free"，工具行/助手行保持内置渲染，
+          // 不会卡在 toolRowHeld 占位（能报 mods 能力的 CLI 会推 available:true）。
+          if (!ENGINE_TREE_RENDER_READY) return false;
+          const channel = claudeChannelIdSignal.peek();
+          return channel === undefined ? undefined : connection.engineSurfaceServed.value.get(channel);
+        },
+        [claudeChannelIdSignal, connection.engineSurfaceServed],
+      ),
+      named: computedFrom(
+        () => {
+          const channel = claudeChannelIdSignal.peek();
+          return channel === undefined ? undefined : connection.engineHooksNamed.value.get(channel);
+        },
+        [claudeChannelIdSignal, connection.engineHooksNamed],
+      ),
+      kept: computedFrom(() => connection.engineHooksKept.value, [connection.engineHooksKept]),
+      request: (request) => {
+        const channel = claudeChannelId;
+        if (channel === undefined) return Promise.reject(Error("No live channel"));
+        return connection.engineSurfaceRequest(channel, request);
       },
-      [claudeChannelIdSignal, connection.engineSurfaceServed],
-    ),
-    named: computedFrom(
-      () => {
-        const channel = claudeChannelIdSignal.peek();
-        return channel === undefined ? undefined : connection.engineHooksNamed.value.get(channel);
+      logEvent: (name, props) => session.logEvent(name, props),
+      insertLogRows,
+      removeLogRows,
+      noteInput: (isInStack) => {
+        (session.modInputActive as StoreSignal<boolean>).value = isInStack;
       },
-      [claudeChannelIdSignal, connection.engineHooksNamed],
-    ),
-    kept: computedFrom(() => connection.engineHooksKept.value, [connection.engineHooksKept]),
-    request: (request) => {
-      const channel = claudeChannelId;
-      if (channel === undefined) return Promise.reject(Error("No live channel"));
-      return connection.engineSurfaceRequest(channel, request);
-    },
-    logEvent: (name, props) => session.logEvent(name, props),
-    insertLogRows,
-    removeLogRows,
-    noteInput: (isInStack) => {
-      (session.modInputActive as StoreSignal<boolean>).value = isInStack;
-    },
-    isHoldingCards: () =>
-      (session.permissionRequests as StoreSignal<unknown[]>).peek().length > 0 &&
-      (session.modInputActive as StoreSignal<boolean>).peek(),
-    isCardDue: () =>
-      (session.permissionRequests as StoreSignal<unknown[]>).peek().length > 0 ||
-      (session.userDialogRequests as StoreSignal<unknown[]>).peek().length > 0,
-    answerPromptAsks: (channel, answerer) => connection.setEnginePromptAnswerer(channel, answerer),
-    createSignal: <T,>(value: T) => new StoreSignal<T>(value),
-    metaRow: (text, awayFromPrompt) => metaRow(text, awayFromPrompt),
-  } satisfies EngineHost);
-  (session as Record<string, unknown>).engineSurface = engineSurface;
+      isHoldingCards: () =>
+        (session.permissionRequests as StoreSignal<unknown[]>).peek().length > 0 &&
+        (session.modInputActive as StoreSignal<boolean>).peek(),
+      isCardDue: () =>
+        (session.permissionRequests as StoreSignal<unknown[]>).peek().length > 0 ||
+        (session.userDialogRequests as StoreSignal<unknown[]>).peek().length > 0,
+      answerPromptAsks: (channel, answerer) => connection.setEnginePromptAnswerer(channel, answerer),
+      createSignal: <T,>(value: T) => new StoreSignal<T>(value),
+      metaRow: (text, awayFromPrompt) => metaRow(text, awayFromPrompt),
+    } satisfies EngineHost);
+    return engineSurface;
+  };
+  ensureEngineSurfaceFn = ensureEngineSurface;
+  Object.defineProperty(session, "engineSurface", {
+    get: () => (sessionDisposed ? engineSurface : ensureEngineSurface()),
+    configurable: true,
+  });
+  (session as Record<string, unknown>).dispose = (): void => {
+    if (sessionDisposed) return;
+    sessionDisposed = true;
+    engineSurface?.dispose();
+    detachChannelScopedSubs();
+    while (sessionDisposables.length > 0) sessionDisposables.pop()!();
+  };
 
   session.getMcpServersIfRunning = async () => {
     if (claudeChannelId === undefined) return undefined;
@@ -4309,7 +4444,11 @@ export function createStores(): Stores {
   const messages = new StoreSignal<ChatMessage[]>([]);
   const hasConversationContent = new StoreSignal<boolean>(false);
   const hostUnresponsive = new StoreSignal<boolean>(false);
+  const isOnboardingEnabled = new StoreSignal<boolean>(false);
   const isOnboardingDismissed = new StoreSignal<boolean>(true);
+  const forcedLoginMethod = new StoreSignal<"claudeai" | "console" | "gateway" | undefined>(undefined);
+  const normalizeForcedLoginMethod = (v: unknown): "claudeai" | "console" | "gateway" | undefined =>
+    v === "claudeai" || v === "console" || v === "gateway" ? v : undefined;
   const defaultCwd = new StoreSignal<string>("");
   const currentRepo = new StoreSignal<Record<string, unknown> | null>(null);
   const isVisible = new StoreSignal<boolean>(true);
@@ -4423,6 +4562,7 @@ export function createStores(): Stores {
       if (!id || seen.has(id)) return true;
       if (s === activeSession.peek()) return true;
       if (s.busy?.peek?.() === true || s.isLoading?.peek?.() === true) return true;
+      (s as { dispose?: () => void }).dispose?.();
       return false;
     });
     return kept.sort((a, b) => (b.lastModifiedTime.value ?? 0) - (a.lastModifiedTime.value ?? 0));
@@ -4457,12 +4597,14 @@ export function createStores(): Stores {
         out.push(created);
       }
     }
-    // 远程域清理：上轮在列、本轮不在且非 active 的远程对象剔除
+    // 远程域清理：上轮在列、本轮不在且非 active 的远程对象剔除并释放订阅
     return out.filter((s) => {
       const id = s.sessionId.value as string | undefined;
       if (!id || seen.has(id)) return true;
       if (!s.isRemote.value) return true; // 本地对象不属于远程域
-      return s === activeSession.peek();
+      if (s === activeSession.peek()) return true;
+      (s as { dispose?: () => void }).dispose?.();
+      return false;
     });
   };
 
@@ -4561,6 +4703,7 @@ export function createStores(): Stores {
         listeners.add(fn);
         const offs = sources.map((source) => source.subscribe(notify));
         return () => {
+          listeners.delete(fn);
           for (const off of offs) off();
         };
       },
@@ -4584,13 +4727,13 @@ export function createStores(): Stores {
   // 原 seedSelectionIfUnset @200390-200394 —— 选区未置且面板可见 → 种 context
   // 当前选区(applySelectionUpdate 随行暴露,审计 2026-11-21 已还原 @3784261)。
   const seedSelectionIfUnsetImpl = (session: Record<string, any>): void => {
+    const current = (context.currentSelection as { value: unknown } | undefined)?.value;
     if (
       (session.selection as { value: unknown } | undefined)?.value === undefined &&
-      connection.isVisible.value !== false
+      connection.isVisible.value !== false &&
+      current != null
     )
-      (session.applySelectionUpdate as (v: unknown) => void)(
-        (context.currentSelection as { value: unknown } | undefined)?.value,
-      );
+      (session.applySelectionUpdate as (v: unknown) => void)(current);
   };
   const sessions: SessionsStore = {
     activeSession,
@@ -4635,10 +4778,34 @@ export function createStores(): Stores {
     // activeSession 效应 @200172-200186 → preloadConnection @195756 触发
     // （boot IIFE 先于 createSession 分支调用 → 引导查询的 opened 延续先注册、
     // launch 的 opened.then 后注册 → launch_claude 最后出站）。
-    createSession: async () => {
+    createSession: async (
+      opts: {
+        isExplicit?: boolean;
+        existingWorktree?: { name?: string; path: string };
+        restoresUrlSession?: boolean;
+        isSuperseded?: () => boolean;
+      } = {},
+    ) => {
       const created = sessionFactory() as any;
       await connection.opened;
+      const isExplicit = opts.isExplicit !== false;
+      created.isExplicit.value = isExplicit;
+      const cfg = config.peek() as Record<string, unknown> | undefined;
+      if (typeof cfg?.initialPermissionMode === "string" && cfg.initialPermissionMode.length > 0) {
+        created.permissionMode.value = cfg.initialPermissionMode;
+      }
+      if (opts.existingWorktree) {
+        created.worktree.value = opts.existingWorktree;
+        created.cwd.value = opts.existingWorktree.path;
+      }
+      if (opts.isSuperseded?.()) return created;
+      const prevActive = activeSession.peek() as { isPanelInitial?: boolean; sessionId?: { peek?: () => unknown } } | null;
+      if (isExplicit && prevActive?.isPanelInitial === true && !prevActive.sessionId?.peek?.()) {
+        created.isPanelInitial = true;
+      }
+      sessionsList.value = [created, ...sessionsList.peek()];
       activeSession.set(created);
+      seedSelectionIfUnsetImpl(created);
       return created;
     },
     sessionGroups: new StoreSignal<Array<Record<string, unknown>>>([]),
@@ -5053,6 +5220,15 @@ export function createStores(): Stores {
       // 列表元素自本修后是信号形会话对象(mergeServerSessions);兼容裸记录入参
       // (AppShell boot 深链等历史调用面),字段统一经 *Sig 取值。
       const rec = row as Record<string, any>;
+      // boot 深链(kind:"open_session")传进来的正是 sessionsList 里的信号形会话对象 ——
+      // 此时必须**复用**而不是新建:新建会让 activeSession 指向一个不在列表里的对象
+      // (侧栏高亮定位失败),且新对象的 messages/busy/permissionMode 全是空初值。
+      // 复用行对象时它已带 resolve 过的 cwd/标题,无需再发 resolve_session_request。
+      const listed = (sessionsList.value as Array<Record<string, unknown>>).find((r) => r === rec);
+      if (listed !== undefined) {
+        activeSession.set(listed as any);
+        return Promise.resolve(listed);
+      }
       const sigVal = (v: unknown): unknown =>
         v !== null && typeof v === "object" && "value" in (v as object) ? (v as { value: unknown }).value : v;
       const sid = (sigVal(rec.sessionId) as string | undefined) ?? (rec.id as string | undefined);
@@ -5345,7 +5521,9 @@ export function createStores(): Stores {
     // 原体 isAuthenticated=Bn(()=>!forceLogin&&hasSessionView) 派生;showLogin/
     // closeLogin 写本信号等价(还原树暂无 hasSessionView 门控)。
     isAuthenticated: isAuthenticatedSig,
-    isOnboardingEnabled: new StoreSignal<boolean>(false),
+    // 原体 @269980-269982 派生信号(读 config.value?.isOnboardingEnabled ?? false)：
+    // 随 boot init 与 update_state 推送同步写入本信号，保持 SignalLike<boolean> 契约。
+    isOnboardingEnabled,
     isOnboardingDismissed,
     authStatus,
     // 原体 @5248682：slashCommands=Bn(()=>(claudeConfig??storedClaudeConfig)?.commands)
@@ -5683,14 +5861,24 @@ export function createStores(): Stores {
       }
       return false;
     },
-    ctrlJInsertsNewline: false,
-    useCtrlEnterToSend: false,
+    // 以下四项原体全是读 config.value 的 getter/计算信号（@269896-269901），还原成了死常量,
+    // 宿主推送的非默认值全被忽略。照同文件 focusViewEnabled 的既有 getter 模式还原。
+    // ctrlJInsertsNewline 尤其要紧:原体默认 `?? !0`(true),还原写死 false —— 默认值反转。
+    get ctrlJInsertsNewline() {
+      const c = config.value as Record<string, unknown> | undefined;
+      return c?.ctrlJInsertsNewline ?? true;
+    },
+    get useCtrlEnterToSend() {
+      const c = config.value as Record<string, unknown> | undefined;
+      return c?.useCtrlEnterToSend ?? false;
+    },
     speechToTextEnabled: false,
     speechToTextMicDenied: false,
     toggleDictationSignal: new ConnSignal<void>(undefined as never),
     // 原体 @269952-269955 computed（读 config.forcedLoginMethod）；值域 LoginMethod
-    // （AuthScreen.tsx:79；@190056 比较 "console"/"gateway"，@272549 读 .value）
-    forcedLoginMethod: new StoreSignal<"claudeai" | "console" | "gateway" | undefined>(undefined),
+    // （AuthScreen.tsx:79；@190056 比较 "console"/"gateway"，@272549 读 .value）。
+    // 随 boot init 与 update_state 推送同步写入本信号，保持 SignalLike 契约与订阅追踪。
+    forcedLoginMethod,
     platform: "darwin",
     showReviewUpsellDismiss: () => {},
   };
@@ -5706,7 +5894,10 @@ export function createStores(): Stores {
     open: (path: string, loc?: unknown) => void;
     openContent: (content: string, fileName: string, editable: boolean) => Promise<string | undefined>;
   } = {
-    open: (path: string) => void connection.sendRequest({ type: "open_file", filePath: path }).catch(() => {}),
+    // 原体 @179218-179220:openFile 带 location 键(宿主 cliBridgeManager 读 request.location,
+    // channel.ts 用 location.{searchText,heading,startLine,endLine} 跳行/高亮)。
+    // 此前类型声明有 loc 形参、实现却没转发 → 文件能打开但不跳起始行、Edit 不高亮 new_string。
+    open: (path: string, loc?: unknown) => void connection.sendRequest({ type: "open_file", filePath: path, location: loc }).catch(() => {}),
     openContent: (content: string, fileName: string, editable: boolean): Promise<string | undefined> => {
       if (connection.state.value !== "connected") return Promise.resolve(undefined);
       return connection.openContent(content, fileName, editable);
@@ -5766,7 +5957,7 @@ export function createStores(): Stores {
     return { type: "tool_permission_response", result: answer };
   });
 
-  connection.onReverseRequest("user_dialog_request", async (request) => {
+  connection.onReverseRequest("user_dialog_request", async (request, signal) => {
     const kind = request.dialogKind as string;
     const s = activeSessionRef();
     const ch = s ? ((s.claudeChannelIdGetter as () => string | undefined)() ?? "") : "";
@@ -5780,27 +5971,39 @@ export function createStores(): Stores {
     if (!SUPPORTED_DIALOG_KINDS.includes(kind) || !s) {
       result = { behavior: "cancelled" };
     } else {
-      result = await new Promise<unknown>((resolve) => {
-        let done = false;
-        const finish = (r: unknown) => {
-          if (done) return;
-          done = true;
-          resolve(r);
-          (s.userDialogRequests as StoreSignal<UserDialogRequest[]>).value = (s.userDialogRequests as StoreSignal<UserDialogRequest[]>)
-            .peek()
-            .filter((x) => x !== (dialog as unknown as UserDialogRequest));
-        };
-        const dialog = {
-          dialogKind: kind,
-          payload: request.payload,
-          complete: (choice: unknown) => finish(choice),
-          cancel: () => finish({ behavior: "cancelled" }),
-        } as UserDialogRequest;
-        (s.userDialogRequests as StoreSignal<UserDialogRequest[]>).value = [
-          ...(s.userDialogRequests as StoreSignal<UserDialogRequest[]>).peek(),
-          dialog,
-        ];
-      });
+      // 宿主 cancel_request（connection.ts cancel_request→controller.abort）时对话框必须撤卡
+      // 并以 cancelled 应答 —— 此前 signal 被丢弃 → 对话框永不移除、应答链悬空
+      // （与 tool_permission_request 同款缺陷,该处 2026-11-21 已修）。
+      let finishDialog: ((r: unknown) => void) | undefined;
+      const onAbort = (): void => finishDialog?.({ behavior: "cancelled" });
+      if (signal?.aborted) {
+        result = { behavior: "cancelled" };
+      } else {
+        result = await new Promise<unknown>((resolve) => {
+          let done = false;
+          finishDialog = (r: unknown) => {
+            if (done) return;
+            done = true;
+            resolve(r);
+            (s.userDialogRequests as StoreSignal<UserDialogRequest[]>).value = (s.userDialogRequests as StoreSignal<UserDialogRequest[]>)
+              .peek()
+              .filter((x) => x !== (dialog as unknown as UserDialogRequest));
+          };
+          const dialog = {
+            dialogKind: kind,
+            payload: request.payload,
+            complete: (choice: unknown) => finishDialog?.(choice),
+            cancel: () => finishDialog?.({ behavior: "cancelled" }),
+          } as UserDialogRequest;
+          signal?.addEventListener("abort", onAbort, { once: true });
+          (s.userDialogRequests as StoreSignal<UserDialogRequest[]>).value = [
+            ...(s.userDialogRequests as StoreSignal<UserDialogRequest[]>).peek(),
+            dialog,
+          ];
+        }).finally(() => {
+          signal?.removeEventListener("abort", onAbort);
+        });
+      }
     }
     connection.userDialogResolved.emit({ channelId: ch, dialogKind: kind, payload: request.payload, result });
     return { type: "user_dialog_response", result };
@@ -6046,7 +6249,9 @@ export function createStores(): Stores {
     config.set(state);
     authStatus.set((state.authStatus as Record<string, unknown>) ?? null);
     defaultCwd.set((state.defaultCwd as string) ?? "");
+    isOnboardingEnabled.set(state.isOnboardingEnabled === true);
     isOnboardingDismissed.set((state.isOnboardingDismissed as boolean) ?? true);
+    forcedLoginMethod.set(normalizeForcedLoginMethod(state.forcedLoginMethod));
     if (state.currentRepo) currentRepo.set(state.currentRepo as Record<string, unknown>);
     // （boot 会话 cwd 回填/autoMode 同步已随 patch1 激活后移迁至 boot 并行分支
     //   createSession().then——原位在 cb2 内、早于 activeSession 置位，会空转）
@@ -6134,7 +6339,9 @@ export function createStores(): Stores {
   if (isNotListOnly && bootInitialSession === undefined && bootInitialPrompt === undefined) {
     void (async () => {
       try {
-        const created = (await (sessions.createSession as () => Promise<{ isPanelInitial?: boolean }>)()) as { isPanelInitial?: boolean };
+        const created = (await (
+          sessions.createSession as (opts?: { isExplicit?: boolean }) => Promise<{ isPanelInitial?: boolean }>
+        )({ isExplicit: false })) as { isPanelInitial?: boolean };
         created.isPanelInitial = true;
         // ── boot 会话激活后回填（patch1 迁移）：原 IIFE 内的 cwd 回填/autoMode
         //    同步在 cb2 内早于 activeSession 置位（createSession await opened
@@ -6162,6 +6369,11 @@ export function createStores(): Stores {
       config.set(pushed as Record<string, unknown>);
       const auth = (pushed as Record<string, unknown>).authStatus;
       if (auth !== undefined) authStatus.set(auth as Record<string, unknown>);
+      isOnboardingEnabled.set((pushed as Record<string, unknown>).isOnboardingEnabled === true);
+      if ("isOnboardingDismissed" in (pushed as Record<string, unknown>)) {
+        isOnboardingDismissed.set((pushed as Record<string, unknown>).isOnboardingDismissed === true);
+      }
+      forcedLoginMethod.set(normalizeForcedLoginMethod((pushed as Record<string, unknown>).forcedLoginMethod));
       showTerminalBanner.set((pushed as Record<string, unknown>).showTerminalBanner === true);
       // 同步 review 上行横幅门控信号（原 pushStateUpdate 携带 showReviewUpsellBanner，
       // cliBridgeManager.ts:7053）；此前镜像漏它 → DPt 挂载门恒假。

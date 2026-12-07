@@ -859,11 +859,16 @@ export class DesignLoginManager {
       if (parsed.event === "pages" && typeof parsed.url === "string" && typeof parsed.manual_url === "string") {
         resolvePages!({ url: parsed.url, manualUrl: parsed.manual_url, manualFirst: parsed.manual_first === true });
       } else if (parsed.event === "done" && typeof parsed.ok === "boolean") {
-        fail(new Error(parsed.ok ? "" : typeof parsed.message === "string" ? parsed.message : "sign-in failed"));
+        // fail 必须只在失败分支调用:它无守卫地 resolveOutcome({ok:false}),而
+        // new Error("").message 是 ""(`??` 只挡 null/undefined)——成功时先 fail 会把
+        // outcome 敲定成 {ok:false,message:""},随后的 resolveOutcome({ok:true}) 落在
+        // 已 settled 的 promise 上被丢弃,登录成功恒报空文案失败。
         if (parsed.ok) {
           finished = true;
           clearTimeout(timeout);
           resolveOutcome({ ok: true, ...(typeof parsed.message === "string" && { message: parsed.message }) });
+        } else {
+          fail(new Error(typeof parsed.message === "string" ? parsed.message : "sign-in failed"));
         }
       }
     });

@@ -287,12 +287,12 @@ test("②-3 zb/YLn:working 子代理行耗时列每秒重算", async () => {
   const readMeta = (): string | undefined =>
     m.container.querySelector(`button[data-agent-status="working"] .${ki.rowMeta}`)?.textContent ?? undefined;
   const first = readMeta();
-  assert.ok(first !== undefined && /^\d+\.\ds$/.test(first), `行 meta 应是秒级时长(实际:${first})`);
+  assert.ok(first !== undefined && /^\d+(s|m \d+s)$/.test(first), `行 meta 应是原版 q7 的整秒时长(实际:${first})`);
   // zb tick 首拍在挂载后 ~1000ms;首个 tick 渲染可能落在同一秒文本不变,等到文本变化为止
   let second: string | undefined;
   await waitFor(() => {
     second = readMeta();
-    return second !== undefined && /^\d+\.\ds$/.test(second) && second !== first;
+    return second !== undefined && /^\d+(s|m \d+s)$/.test(second) && second !== first;
   }, 4000, `working 行耗时随秒变化(首读 ${first})`);
   const delta = Number(second!.slice(0, -1)) - Number(first!.slice(0, -1));
   assert.ok(delta > 0.9, `working 行耗时应随秒重算(首读 ${first},tick 后 ${second},Δ=${delta})`);

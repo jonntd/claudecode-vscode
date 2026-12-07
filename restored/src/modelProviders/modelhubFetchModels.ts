@@ -89,7 +89,7 @@ export async function fetchModelhubModels(
     for (const url of candidateModelListUrls(baseUrl, dialect)) {
       let response: Response;
       try {
-        response = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
+        response = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(15_000) });
       } catch (error) {
         const cause = (error as { cause?: { code?: string } })?.cause?.code;
         lastError = String(cause || (error as Error)?.message || error);
@@ -99,7 +99,16 @@ export async function fetchModelhubModels(
         lastError = `404 at ${url}`;
         continue;
       }
+      const contentLength = Number(response.headers.get("content-length") ?? "0");
+      if (Number.isFinite(contentLength) && contentLength > 4 * 1024 * 1024) {
+        lastError = `response too large (${contentLength} bytes) at ${url}`;
+        continue;
+      }
       const text = await response.text();
+      if (text.length > 4 * 1024 * 1024) {
+        lastError = `response too large (${text.length} chars) at ${url}`;
+        continue;
+      }
       if (!response.ok) {
         lastError = `HTTP ${response.status}: ${text.slice(0, 300)}`;
         continue;

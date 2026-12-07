@@ -483,7 +483,10 @@ describe("cliRealData 会话列表 + 插件操作接线", () => {
   test("encodeClaudeProjectDir：[/.] → '-'（与 CLI projects 目录名一致）", async () => {
     const { encodeClaudeProjectDir } = await import("../../src/cliRealData");
     assert.equal(encodeClaudeProjectDir("/Users/u/a.b/c"), "-Users-u-a-b-c");
-    assert.equal(encodeClaudeProjectDir("/tmp/x"), "-tmp-x");
+    // 不能用 "/tmp/x":encodeClaudeProjectDir 先 fs.realpathSync,macOS 上 /tmp 符号链接到
+    // /private/tmp —— 该路径一旦存在(任何工具建个同名文件即可),断言就会随环境漂移。
+    // 这里守的是"[/.] → '-'"这条编码规则,故用一个必然不存在的路径让 realpath 走 catch 分支。
+    assert.equal(encodeClaudeProjectDir("/nonexistent-root/x.y/z"), "-nonexistent-root-x-y-z");
   });
 
   test("listSessionsReal：mtime 倒序 + summary 行优先 + 首条 user 回退 + 坏文件 unreadable", async () => {

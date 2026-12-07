@@ -36,23 +36,24 @@ export class ConnSignal<T> {
 
 export class PushStream<T> implements AsyncIterable<T> {
   private queue: T[] = [];
-  private resolvers: Array<(r: IteratorResult<T>) => void> = [];
+  private resolvers: Array<{ resolve: (r: IteratorResult<T>) => void; reject: (e: Error) => void }> = [];
   private finished = false;
   private failure: Error | undefined;
 
   enqueue(item: T): void {
     if (this.finished) return;
     const next = this.resolvers.shift();
-    if (next) next({ value: item, done: false });
+    if (next) next.resolve({ value: item, done: false });
     else this.queue.push(item);
   }
   done(): void {
     this.finished = true;
-    for (const r of this.resolvers.splice(0)) r({ value: undefined as never, done: true });
+    for (const r of this.resolvers.splice(0)) r.resolve({ value: undefined as never, done: true });
   }
   error(e: Error): void {
+    this.finished = true;
     this.failure = e;
-    for (const r of this.resolvers.splice(0)) r({ value: undefined as never, done: true });
+    for (const r of this.resolvers.splice(0)) r.reject(e);
   }
   [Symbol.asyncIterator](): AsyncIterator<T> {
     return {
@@ -60,7 +61,7 @@ export class PushStream<T> implements AsyncIterable<T> {
         if (this.queue.length > 0) return { value: this.queue.shift()!, done: false };
         if (this.failure) throw this.failure;
         if (this.finished) return { value: undefined as never, done: true };
-        return new Promise<IteratorResult<T>>((resolve) => this.resolvers.push(resolve));
+        return new Promise<IteratorResult<T>>((resolve, reject) => this.resolvers.push({ resolve, reject }));
       },
     };
   }
@@ -335,15 +336,25 @@ export class PanelConnection {
     requestId = `wv-${Math.random().toString(36).slice(2)}`,
   ): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(Error("Request cancelled before send"));
-    const onAbort = () => this.cancelRequest(requestId);
+    // 照宿主侧 sendRequest(cliBridgeManager) 的同款语义:abort 时清簿记 + 出站 cancel +
+    // **reject 挂起的 promise**。此前只发出站不 reject → 宿主对已取消请求不应答时
+    // promise 永不决议、outstandingRequests 条目永久残留。
+    let rejectPending: ((reason?: unknown) => void) | undefined;
+    const onAbort = () => {
+      this.outstandingRequests.delete(requestId);
+      this.cancelRequest(requestId);
+      rejectPending?.(Error("Request aborted"));
+    };
     if (signal) signal.addEventListener("abort", onAbort, { once: true });
     const promise = new Promise((resolve, reject) => {
+      rejectPending = reject;
       this.outstandingRequests.set(requestId, {
         resolve: (v) => resolve(v),
         reject,
       });
       this.send({ type: "request", channelId, requestId, request });
     }).finally(() => {
+      this.outstandingRequests.delete(requestId);
       if (signal) signal.removeEventListener("abort", onAbort);
     });
     return promise;
@@ -428,7 +439,12 @@ export class PanelConnection {
         // update_state：config/authStatus 落信号（原版 case update_state 的状态合并）
         const state = (request.state ?? {}) as Record<string, unknown>;
         this.config.set(state);
-        this.authStatus.set((state.authStatus as Record<string, unknown>) ?? null);
+        // 与 requestInit 同款守卫:宿主 getAuthStatus() 在鉴权状态尚未取回时返回 undefined,
+        // 而 getCurrentState() 会无条件把它放进 authStatus 键。此处若照字面 `?? null` 覆盖,
+        // 推送期间会把已有鉴权态打成 null → 登录提示闪烁、限流横幅与 signInOffered 门控失真。
+        const auth = state.authStatus as Record<string, unknown> | undefined;
+        if (auth !== undefined) this.authStatus.set(auth);
+        else if (this.authStatus.value === undefined) this.authStatus.set(null);
         // request.config（CLI config）→ pushedClaudeConfig（原版 @180150 XWt 合并
         // 载荷；曾整字段丢弃 → claudeConfig 不随推送刷新）
         this.pushedClaudeConfig.set(request.config as Record<string, unknown> | undefined);

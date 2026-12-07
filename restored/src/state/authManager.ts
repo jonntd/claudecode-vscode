@@ -602,7 +602,9 @@ export class AuthManager {
     try {
       const parsed = JSON.parse(fsSync.readFileSync(configPath, "utf8"));
       delete parsed.primaryApiKey;
-      fsSync.writeFileSync(configPath, JSON.stringify(parsed, null, 2), "utf8");
+      const tmpPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
+      fsSync.writeFileSync(tmpPath, JSON.stringify(parsed, null, 2), "utf8");
+      fsSync.renameSync(tmpPath, configPath);
     } catch (error) {
       if ((error as { code?: string }).code !== "ENOENT") success = false;
     }

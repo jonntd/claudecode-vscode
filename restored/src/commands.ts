@@ -190,6 +190,7 @@ export function registerPanelBridgeCommands(subscriptions: vscode.Disposable[], 
 export function registerLegacyAcceptRejectDiff(subscriptions: vscode.Disposable[]): vscode.Event<DiffDecisionEvent> {
   const decisions = new vscode.EventEmitter<DiffDecisionEvent>();
   subscriptions.push(
+    decisions,
     vscode.commands.registerCommand("claude-code.acceptProposedDiff", async () => {
       const activeTab = vscode.window.tabGroups.activeTabGroup.activeTab;
       decisions.fire({ accepted: true, activeTab });
@@ -219,6 +220,7 @@ export interface LegacyAtMentionOptions {
 export function registerLegacyInsertAtMentioned(subscriptions: vscode.Disposable[], options: LegacyAtMentionOptions): vscode.Event<unknown> {
   const atMentionEvents = new vscode.EventEmitter<unknown>();
   subscriptions.push(
+    atMentionEvents,
     vscode.commands.registerCommand("claude-code.insertAtMentioned", async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor) return;
@@ -237,6 +239,7 @@ export function registerLegacyInsertAtMentioned(subscriptions: vscode.Disposable
 export function registerAcceptRejectDiff(subscriptions: vscode.Disposable[]): vscode.Event<DiffDecisionEvent> {
   const decisions = new vscode.EventEmitter<DiffDecisionEvent>();
   subscriptions.push(
+    decisions,
     vscode.commands.registerCommand(COMMAND.ACCEPT_PROPOSED_DIFF, async () => {
       const activeTab = vscode.window.tabGroups.activeTabGroup.activeTab;
       decisions.fire({ accepted: true, activeTab });
@@ -340,8 +343,10 @@ export function registerLegacyDiffAndMcp(context: vscode.ExtensionContext, outpu
       vscode.window.showErrorMessage(`Failed to start MCP server: ${error}`);
     });
     context.subscriptions.push({
-      dispose: async () => {
-        await dispose();
+      dispose: () => {
+        void dispose().catch((error) => {
+          output.error("Error disposing MCP server:", error);
+        });
       },
     });
   } catch (error) {

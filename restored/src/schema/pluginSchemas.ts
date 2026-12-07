@@ -447,6 +447,19 @@ export const pluginEntrySourceSchema = () =>
 export const ARCHIVE_URL_ERROR = "Archive URLs must use https:// and must not point at a loopback, link-local, or cloud-metadata host";
 
 function isLoopbackOrMetadataHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   const metadataHosts = new Set(["metadata.google.internal", "metadata.goog", "metadata", "instance-data"]);
-  return metadataHosts.has(hostname) || hostname === "localhost" || hostname.startsWith("127.") || hostname === "::1";
+  return (
+    metadataHosts.has(host) ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "::1" ||
+    host.startsWith("127.") ||
+    host.startsWith("169.254.") ||
+    host.startsWith("::ffff:127.") ||
+    host.startsWith("::ffff:169.254.") ||
+    host.startsWith("fe80:")
+  );
 }

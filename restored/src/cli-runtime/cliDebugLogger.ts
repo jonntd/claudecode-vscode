@@ -1185,10 +1185,10 @@ export class TranscriptMirrorBatcher {
 
   async drain(): Promise<void> {
     const inFlight = this.flushPromise;
+    if (inFlight) await inFlight;
     const batch = this.pending.splice(0);
     this.pendingEntries = 0;
     this.pendingBytes = 0;
-    if (inFlight) await inFlight;
     if (batch.length === 0) return;
     await this.doFlush(batch);
   }

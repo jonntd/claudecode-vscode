@@ -1089,9 +1089,11 @@ async function pollUntilReleased(
   // 原始符号: Xu
   const timeoutMs = options.timeoutMs ?? RELEASE_POLL_DEFAULT_TIMEOUT_MS;
   const pollMs = options.pollMs ?? RELEASE_POLL_DEFAULT_INTERVAL_MS;
-  const deadline = Date.now() + timeoutMs;
+  // 单调钟:Date.now() 受 NTP 校时/手动改时影响,时钟回拨会把 deadline 推远、
+  // 让等待时长被拉长回拨量(前跳则提前超时)。轮询期限只该看经过的时间。
+  const startedAt = performance.now();
   while ((await poll()) !== false) {
-    if (Date.now() >= deadline) return false;
+    if (performance.now() - startedAt >= timeoutMs) return false;
     await delay(pollMs);
   }
   return true;
@@ -1748,6 +1750,7 @@ export class PanelController implements vscode.WebviewViewProvider {
   private rememberedTabSessions: RememberedTabSession[] = [];
   private lostTabClock: LostTabClock | undefined; // 原始符号: rre
   private lostTabWatch: { dispose(): void } | undefined;
+  private liveRegistryWatcher: { dispose(): void } | undefined;
   private restartConfirmed = false;
   private notingOpenTabs = false;
   private reopeningLostTabs = false;
@@ -2137,6 +2140,7 @@ export class PanelController implements vscode.WebviewViewProvider {
 
   dispose(): void {
     for (const panel of [...this.panelComms.keys()]) panel.dispose();
+    this.liveRegistryWatcher?.dispose();
     while (this.disposables.length) {
       const disposable = this.disposables.pop();
       if (disposable) disposable.dispose();
@@ -2154,7 +2158,10 @@ export class PanelController implements vscode.WebviewViewProvider {
 
   /** 通道退场：停机、摘除、记入 30 秒短期记忆（原始符号: retireComms） */
   private retireComms(comms: ChannelLike): void {
-    void comms.shutdown();
+    // shutdown 会 reject(chromeMcpClient.disconnect 的 raceWithTimeout 原样传播 rejection,
+    // 3s 超时只是"不等了"不是"吞掉")。裸 void 让它成为未处理拒绝且零归因;
+    // 同 controller 的 shutdownAll 特意用 allSettled,这里漏了。
+    comms.shutdown().catch((error: unknown) => this.output.error(`Failed to shut down a retired surface: ${error}`));
     this.allComms.delete(comms);
     this.closedSurfaces.add(comms);
   }
@@ -2957,16 +2964,16 @@ export class PanelController implements vscode.WebviewViewProvider {
 
   /** 注册表目录删除监视（原始符号: watchLiveRegistryDirectory） */
   private watchLiveRegistryDirectory(): void {
-    this.disposables.push(
-      new DebouncedWatcher(vscode, {
-        base: vscode.Uri.file(this.liveRegistry.directory),
-        pattern: "*.json",
-        debounceMs: 150,
-        events: { delete: true },
-        onEvent: () => this.liveRegistry.notifyChanged(),
-        onError: (error) => this.output.debug(`live session registry watcher: ${String(error)}`),
-      }),
-    );
+    // 配置主目录每次迁移都会重挂,旧的必须显式退订,否则每个已废弃目录留一个常驻 watcher
+    this.liveRegistryWatcher?.dispose();
+    this.liveRegistryWatcher = new DebouncedWatcher(vscode, {
+      base: vscode.Uri.file(this.liveRegistry.directory),
+      pattern: "*.json",
+      debounceMs: 150,
+      events: { delete: true },
+      onEvent: () => this.liveRegistry.notifyChanged(),
+      onError: (error) => this.output.debug(`live session registry watcher: ${String(error)}`),
+    });
   }
 
   /** 全量广播会话状态 + tab 记忆 + 用量 + 角标（原始符号: broadcastSessionStates） */

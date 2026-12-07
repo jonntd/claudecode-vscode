@@ -195,10 +195,11 @@ export function SettingsCenterDialog({
 
   useEffect(() => {
     if (isOpen) {
+      setActiveTab(initialTab);
       void fetchMcp();
       void fetchHooks();
     }
-  }, [isOpen, fetchMcp, fetchHooks]);
+  }, [isOpen, initialTab, fetchMcp, fetchHooks]);
 
   if (!isOpen) return null;
 

@@ -1875,6 +1875,20 @@ export const ZH_TEXT: Record<string, string> = {
   "Yours was added from the same address with a sign-in or other settings the link doesn't include, so the link's marketplace wasn't added. Install the plugin from the Plugins tab instead.": "你已从同一地址添加,但带有链接不含的登录或其他设置,因此未添加链接的市场。请改为在“插件”标签页安装该插件。",
   "Claude Code": "Gode Code",
   "Hide the onboarding checklist in Claude Code.": "隐藏 Gode Code 中的新手引导清单。",
+  // 任务类型标签(AgentMapDialog 的 TASK_TYPE_LABELS 已按原版 cLe 恢复为全小写 12 条,
+  // 词典键是英文原文且大小写敏感,故同步补齐,否则这 12 种类型在中文层漏翻)
+  "subagent": "子代理",
+  "workflow": "工作流",
+  "shell": "命令行",
+  "monitor": "监视器",
+  "MCP task": "MCP 任务",
+  "teammate": "协作成员",
+  "dream": "梦境任务",
+  "auto-mode scan": "自动模式扫描",
+  "memory import": "记忆导入",
+  "memory save": "记忆保存",
+  "cloud session": "云端会话",
+  "task": "任务",
 };
 
 /** 数字/相对时间/模板句模式:词典精确键覆盖不了的动态形态。

@@ -280,11 +280,15 @@ async function waitForPredicate(
 /** 竞速超时（原始符号: Xn @292；超时以 undefined 结束） */
 function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
   let cancel = () => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<undefined>((resolve) => {
     cancel = () => resolve(undefined);
-    setTimeout(cancel, timeoutMs);
+    timer = setTimeout(cancel, timeoutMs);
   });
-  return Promise.race([promise, timeout]).finally(() => cancel());
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+    cancel();
+  });
 }
 
 /** 带文案的超时竞速（原始符号: Sd @283） */
@@ -1431,9 +1435,9 @@ export class ConversationChannel extends BridgeBase {
 
   /** 宿主 → webview 出口（原始符号: send @136341；串行 + 顺带刷新追加销售横幅） */
   send(message: unknown): void {
-    this.sendQueue = this.sendQueue.then(() =>
-      this.webview.postMessage({ type: "from-extension", message }).then(() => {}),
-    );
+    this.sendQueue = this.sendQueue
+      .then(() => this.webview.postMessage({ type: "from-extension", message }).then(() => {}))
+      .catch(() => {});
     void this.checkAndUpdateReviewUpsellBanner();
   }
 
@@ -2283,8 +2287,14 @@ export class ConversationChannel extends BridgeBase {
     if (vscode.env.remoteName) {
       const browser = process.env.BROWSER ?? (await ConversationChannel.resolveShellBrowser(this.output));
       if (browser) {
-        const parsed = new URL(url);
-        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        let protocol: string | undefined;
+        try {
+          protocol = new URL(url).protocol;
+        } catch {
+          // 非法 URL 直接落到下面的 openExternal（与 openExternalTarget 的容错一致），不在此抛出
+          protocol = undefined;
+        }
+        if (protocol === "http:" || protocol === "https:") {
           const opened = execFileAsync(browser, [url], { windowsHide: false }).catch((error: unknown) => ({
             exitCode: 1,
             stdout: "",
@@ -2342,15 +2352,27 @@ export class ConversationChannel extends BridgeBase {
     terminal.show();
     let shellIntegrationListener: vscode.Disposable | undefined;
     let executionListener: vscode.Disposable | undefined;
+    let executionTimer: ReturnType<typeof setTimeout> | undefined;
     await new Promise<void>((resolve) => {
       let resolved = false;
       shellIntegrationListener = vscode.window.onDidChangeTerminalShellIntegration((event) => {
         if (event.terminal === terminal && !resolved) {
           resolved = true;
           executionListener = vscode.window.onDidStartTerminalShellExecution((startEvent) => {
-            if (startEvent.terminal === terminal) resolve();
+            if (startEvent.terminal === terminal) {
+              clearTimeout(executionTimer);
+              resolve();
+            }
           });
-          void event.shellIntegration.executeCommand(shellQuoteCommand(commandLine));
+          // integration 就绪但执行迟迟不开始(终端随即被关——isTransient 终端易被快速关闭、
+          // 或 integration 通道故障)时,resolve 的唯一来源永不到来,而下方 3s 兜底的
+          // `!resolved` 判据此刻已假 → promise 永挂:open_terminal 永不应答、webview 侧
+          // 工具调用无限等待,且两个监听器泄漏(finally 不执行)。这里补一道执行超时。
+          executionTimer = setTimeout(() => {
+            this.output.warn("Terminal shell integration ready but execution never started; settling open_terminal");
+            resolve();
+          }, TERMINAL_SHELL_INTEGRATION_TIMEOUT_MS);
+          event.shellIntegration.executeCommand(shellQuoteCommand(commandLine));
         }
       });
       setTimeout(() => {
@@ -2361,6 +2383,7 @@ export class ConversationChannel extends BridgeBase {
         }
       }, TERMINAL_SHELL_INTEGRATION_TIMEOUT_MS);
     }).finally(() => {
+      clearTimeout(executionTimer);
       shellIntegrationListener?.dispose();
       executionListener?.dispose();
     });
@@ -2568,7 +2591,11 @@ export class ConversationChannel extends BridgeBase {
   async handleStartSpeechToText(channelId: string): Promise<void> {
     this.output.info(`Starting speech-to-text on channel: ${channelId}`);
     if (this.speechToTextChannels.has(channelId)) {
-      throw Error(`Speech-to-text channel already exists: ${channelId}`);
+      // 这是通知式分派(cliBridgeManager 不 await),抛错只会变成一条泛化错误日志。
+      // 记录被显式忽略:清理发生在转写迭代器 finally(socket 关闭,最多 3s),此窗口内的
+      // 重复 start 若强行覆盖,旧记录的收尾会 delete 同一个 channelId 把**新**记录一并删掉。
+      this.output.warn(`Speech-to-text already starting on channel: ${channelId}; ignoring duplicate start`);
+      return;
     }
     const controller = new AbortController();
     this.speechToTextChannels.set(channelId, { abort: () => controller.abort() });
@@ -3641,7 +3668,7 @@ function isRemoteishPath(filePath: string): boolean {
 
 /** 是否 WSL 路径（原始符号: fa @590）。 */
 function isWslPath(filePath: string): boolean {
-  const match = /^[\\/]{2}wsl(?:\$|\.localhost)[\\/](^[\\/]*)/i.exec(filePath);
+  const match = /^[\\/]{2}wsl(?:\$|\.localhost)[\\/]([^\\/]*)/i.exec(filePath);
   return match !== null && !/^\.{0,2}[. ]*$/.test(match[1] ?? "");
 }
 
@@ -3651,7 +3678,7 @@ function fileUriFor(filePath: string): vscode.Uri {
     const normalized = filePath.replace(/\\/g, "/");
     return normalized.startsWith("file://") ? vscode.Uri.parse(normalized) : vscode.Uri.file(filePath);
   }
-  return vscode.Uri.parse(filePath);
+  return vscode.Uri.file(filePath);
 }
 
 /** win32 大小写不敏感的同路径判定（原始符号: Ngr @135999）。 */

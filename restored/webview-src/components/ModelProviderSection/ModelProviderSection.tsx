@@ -677,13 +677,23 @@ function ProviderDetail(props: {
           </ActionButton>
         </div>
       </FieldRow>
-      {config.access?.apiKeyManagementUrl ? (
-        <FieldRow label="">
-          <a href={config.access.apiKeyManagementUrl} style={{ fontSize: 12, color: "var(--app-link-foreground, var(--vscode-textLink-foreground))" }}>
-            {STR.apiKeyManagementUrl}
-          </a>
-        </FieldRow>
-      ) : undefined}
+      {(() => {
+        const rawUrl = config.access?.apiKeyManagementUrl;
+        if (!rawUrl) return undefined;
+        try {
+          const parsed = new URL(rawUrl);
+          if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
+        } catch {
+          return undefined;
+        }
+        return (
+          <FieldRow label="">
+            <a href={rawUrl} style={{ fontSize: 12, color: "var(--app-link-foreground, var(--vscode-textLink-foreground))" }}>
+              {STR.apiKeyManagementUrl}
+            </a>
+          </FieldRow>
+        );
+      })()}
       <FieldRow label={STR.headers}>
         <div style={{ display: "grid", gap: 4 }}>
           {headerRows.map((row, index) => (

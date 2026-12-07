@@ -820,6 +820,7 @@ function warnBlockedCertificateOnce(kind: "block" | "file" | "damaged" | "nested
 
 /** `rCe`（@51832-51837）：PEM 文本去掉头尾与空白后是否逐字节编码同一 DER。 */
 function pemEncodesCertificate(pem: string, cert: crypto.X509Certificate): boolean {
+  if (!pem.includes("-----BEGIN TRUSTED CERTIFICATE-----")) return false;
   const body = pem.slice(pem.indexOf("-----", 5) + 5, pem.lastIndexOf("-----END"));
   const der = Buffer.from(body.replace(/[^A-Za-z0-9+/]/g, ""), "base64");
   const raw = cert.raw;
@@ -1119,7 +1120,7 @@ function issuesSelfNamedCertificate(issuer: ListedCertificate, target: ListedCer
       target.certificate.verify(issuer.certificate.publicKey)
     );
   } catch {
-    return !selfNamed;
+    return false;
   }
 }
 

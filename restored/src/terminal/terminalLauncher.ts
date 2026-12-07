@@ -218,7 +218,7 @@ function buildClaudeLaunchCommand(
   if (!executable) return shellKind === "powershell" ? null : "claude";
   if (shellKind === "powershell") return `& '${executable.replaceAll(/['\u2018-\u201B]/g, (quote) => quote + quote)}'`;
   if (shellKind === "cmd") {
-    if (/[%!]/.test(executable)) return "claude";
+    if (/[%!"\r\n]/.test(executable)) return "claude";
     return `"${executable}"`;
   }
   return "claude";
@@ -236,10 +236,21 @@ function isClaudeLaunchCommandExit(commandLineValue: string, launchCommandLine: 
 }
 
 /** POSIX shell 参数转义（原始符号: ff@16281，Ett 拼接启动行时使用） */
-function escapeShellArgs(args: readonly unknown[]): string {
+function escapeShellArgs(args: readonly unknown[], shellKind: ClaudeShellKind = "bash"): string {
   return args
     .map((arg) => {
       const text = String(arg);
+      if (shellKind === "powershell") {
+        if (text === "") return "''";
+        if (/^[A-Za-z0-9_./:=@+,-]+$/.test(text)) return text;
+        return "'" + text.replaceAll(/['\u2018-\u201B]/g, (q) => q + q) + "'";
+      }
+      if (shellKind === "cmd") {
+        if (text === "") return '""';
+        if (/^[A-Za-z0-9_./:=@+,-]+$/.test(text)) return text;
+        const safe = text.replaceAll(/[%!^\r\n]/g, "").replaceAll('"', '\\"');
+        return `"${safe}"`;
+      }
       if (text === "") return "''";
       if (/^[A-Za-z0-9_./:=@+,-]+$/.test(text)) return text;
       return "'" + text.replaceAll("'", `'"'"'`) + "'";
@@ -248,10 +259,15 @@ function escapeShellArgs(args: readonly unknown[]): string {
 }
 
 /** 启动命令 + args + prompt 拼成完整命令行（原始符号: Ett@141292） */
-function buildFullLaunchCommandLine(command: string, args: readonly unknown[], promptArgument?: string): string {
+function buildFullLaunchCommandLine(
+  command: string,
+  args: readonly unknown[],
+  promptArgument?: string,
+  shellKind: ClaudeShellKind = "bash",
+): string {
   const fullArgs = [...args];
   if (promptArgument) fullArgs.push(promptArgument);
-  return fullArgs.length > 0 ? `${command} ${escapeShellArgs(fullArgs)}` : command;
+  return fullArgs.length > 0 ? `${command} ${escapeShellArgs(fullArgs, shellKind)}` : command;
 }
 
 /** 读取 terminal.integrated 默认 Windows profile 与 env.shell（原始符号: L_r@141297） */
@@ -392,13 +408,14 @@ export async function launchClaudeTerminal(
       : location === "window"
         ? { viewColumn: vscode.ViewColumn.One }
         : undefined;
+  const shellKind: ClaudeShellKind = process.platform === "win32" ? detectWindowsShellKind(readWindowsTerminalConfig()) : "bash";
   const launchCommand = buildClaudeLaunchCommand(
     process.platform,
     deps.resolveClaudeExecutable("claude", true),
-    detectWindowsShellKind(readWindowsTerminalConfig()),
+    shellKind,
   );
   if (launchCommand === null) throw Error(POWERSHELL_CLI_NOT_ON_PATH_MESSAGE);
-  const launchCommandLine = buildFullLaunchCommandLine(launchCommand, args, promptArgument);
+  const launchCommandLine = buildFullLaunchCommandLine(launchCommand, args, promptArgument, shellKind);
   const configDirOverride = shouldInjectConfigDir(promptArgument, args)
     ? pickConfigDirOverride(
         normalizeEnvEntries(deps.getSetting("environmentVariables")),
@@ -417,29 +434,33 @@ export async function launchClaudeTerminal(
       ...telemetryTerminalEnv(),
     },
   });
-  context.subscriptions.push(
-    vscode.window.onDidEndTerminalShellExecution((event) => {
-      if (
-        event.terminal === terminal &&
-        isClaudeLaunchCommandExit(event.execution.commandLine.value, launchCommandLine, event.exitCode)
-      ) {
-        output.info(
-          `Claude terminal closed after ${event.execution.commandLine.value === launchCommandLine ? "its launch command" : "another claude command"} exited with code 0`,
-        );
-        terminal.dispose();
-      }
-    }),
-  );
+  const endSub = vscode.window.onDidEndTerminalShellExecution((event) => {
+    if (
+      event.terminal === terminal &&
+      isClaudeLaunchCommandExit(event.execution.commandLine.value, launchCommandLine, event.exitCode)
+    ) {
+      output.info(
+        `Claude terminal closed after ${event.execution.commandLine.value === launchCommandLine ? "its launch command" : "another claude command"} exited with code 0`,
+      );
+      terminal.dispose();
+    }
+  });
   let shellIntegrationSeen = false;
-  context.subscriptions.push(
-    vscode.window.onDidChangeTerminalShellIntegration(async (event) => {
-      if (event.terminal === terminal && !shellIntegrationSeen) {
-        shellIntegrationSeen = true;
-        output.info("Terminal shell integration available");
-        event.shellIntegration.executeCommand(launchCommandLine);
-      }
-    }),
-  );
+  const siSub = vscode.window.onDidChangeTerminalShellIntegration(async (event) => {
+    if (event.terminal === terminal && !shellIntegrationSeen) {
+      shellIntegrationSeen = true;
+      output.info("Terminal shell integration available");
+      event.shellIntegration.executeCommand(launchCommandLine);
+    }
+  });
+  const closeSub = vscode.window.onDidCloseTerminal((closed) => {
+    if (closed === terminal) {
+      endSub.dispose();
+      siSub.dispose();
+      closeSub.dispose();
+    }
+  });
+  context.subscriptions.push(endSub, siSub, closeSub);
   setTimeout(() => {
     if (!terminal.shellIntegration && !shellIntegrationSeen) {
       shellIntegrationSeen = true;

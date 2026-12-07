@@ -1500,9 +1500,12 @@ const restoreOpenDiffView: DiffViewOpener = async (
     const diffCommandResult = await vscode.commands.executeCommand("vscode.diff", leftUri, rightUri, title, diffOptions);
     output.info("diff result", diffCommandResult, title, leftUri, rightUri, diffOptions);
     const diffTab = await pollUntil(() => allTabs().find((tab) => isOurDiffTab(tab)), 1000);
-    const closing = closeTabSavingModified(diffTab, output);
-    // 原始 l?.aborted → 立即关闭 diff tab（frontmost 在 restored 契约里是中止句柄形状）
-    if ((frontmost as { aborted?: boolean } | undefined)?.aborted === true) void closing;
+    // 原始 l?.aborted → 立即关闭 diff tab（frontmost 在 restored 契约里是中止句柄形状）。
+    // 只有中止时才关:否则 tabClosed 立刻决议,下面的 acceptedThen(等用户显式接受/拒绝)
+    // 与 savedThen(等保存)整套机制被竞速甩掉成为死代码,diff 面板一闪而过无从审阅。
+    const aborted = (frontmost as { aborted?: boolean } | undefined)?.aborted === true;
+    const closing = aborted ? closeTabSavingModified(diffTab, output) : Promise.resolve();
+    if (aborted) void closing;
     const tabClosed = pollUntil(() => (allTabs().some((tab) => isOurDiffTab(tab)) ? undefined : true)).then(() => {
       output.info("tab_closed", title);
       return undefined;
@@ -1587,7 +1590,11 @@ const restoreOpenContentView: import("./controller/channelDeps").ContentViewOpen
   try {
     tab = await pollUntil(() => allTabs().find(tabMatches), CONTENT_VIEW_TAB_TIMEOUT_MS);
   } catch (error) {
-    if (editable) throw error;
+    if (editable) {
+      // 抛出路径走不到下面的 .finally,监听器要在此显式回收
+      disposables.forEach((disposable) => disposable.dispose());
+      throw error;
+    }
     output.warn(`No editor tab for "${label}" appeared in VS Code's tab list within ${CONTENT_VIEW_TAB_TIMEOUT_MS / 1000}s; the content is open and will not be closed automatically`);
   }
   const closing = closeTabSavingModified(tab, output);

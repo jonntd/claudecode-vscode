@@ -182,7 +182,18 @@ function makeStores(
 ): { stores: Stores; outbound: CapturedRequest[]; push: (message: Record<string, unknown>) => void } {
   clearPanelUsageSignals(); // 模块级 tv/UD 跨测试残留清空
   const { outbound, push, attach } = installMockHost(responders);
-  const stores = createStores();
+  // SessionListPanel 在生产中运行于 IS_SESSION_LIST_ONLY=true 的侧栏 webview（main.tsx），
+  // 该模式下 boot 不创建空白 chat 会话，故 sessions.sessions 仅含 list_sessions_request 回包。
+  const win = window as unknown as { IS_SESSION_LIST_ONLY?: boolean };
+  const prevListOnly = win.IS_SESSION_LIST_ONLY;
+  win.IS_SESSION_LIST_ONLY = true;
+  let stores: Stores;
+  try {
+    stores = createStores();
+  } finally {
+    if (prevListOnly === undefined) delete win.IS_SESSION_LIST_ONLY;
+    else win.IS_SESSION_LIST_ONLY = prevListOnly;
+  }
   attach(stores.connection);
   const boot = (stores.sessions.activeSession as unknown as { peek(): unknown }).peek() as
     | { engineSurface?: { dispose(): void } }

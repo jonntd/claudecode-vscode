@@ -43,3 +43,8 @@ restored/resources/native-binaries/
 
 # 后端测试生成物(自动发现,跑完即删)
 restored/src-tests/.entry.generated.ts
+.workbuddy-ai/memory/2026-12-06.md
+.workbuddy-ai/reports/abl-prereg-2026-12-06.md
+.workbuddy-ai/reports/abl-prereg-T3-2026-12-06.md
+.workbuddy-ai/reports/abl-results-2026-12-06.json
+.workbuddy-ai/reports/agent-text-audit-2026-12-06.md

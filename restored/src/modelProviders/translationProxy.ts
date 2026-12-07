@@ -352,6 +352,7 @@ export function createChatCompletionsStreamTranslator(fallbackModel: string): {
   let messageId = "msg_translated";
   let model = fallbackModel;
   let emittedStart = false;
+  let failed = false;
   let nextBlockIndex = 0;
   let openTextBlock: number | null = null;
   let openThinkingBlock: number | null = null;
@@ -429,6 +430,22 @@ export function createChatCompletionsStreamTranslator(fallbackModel: string): {
       applyUsage(usage);
       ensureStart(chunk.model, chunk.id);
 
+      // 上游在 200+SSE 里回 {"error":…} 时,chat 方言此前无任何分支:零事件喂进去,
+      // 随后 finish() 照常补 message_start+delta+stop → CLI 判定本轮正常完成、消息空白。
+      // 与 translationResponses 的 response.failed 分支对齐(那边一直是正确的)。
+      if (chunk.error !== undefined) {
+        failed = true;
+        const error = chunk.error as Record<string, unknown>;
+        emit("error", {
+          type: "error",
+          error: {
+            type: "api_error",
+            message: typeof error.message === "string" ? error.message : "Upstream response failed",
+          },
+        });
+        return events.slice(emittedFrom);
+      }
+
       if (typeof delta.reasoning_content === "string" && delta.reasoning_content.length > 0) {
         if (openThinkingBlock === null) {
           closeTextBlock();
@@ -504,6 +521,8 @@ export function createChatCompletionsStreamTranslator(fallbackModel: string): {
       return events.slice(emittedFrom);
     },
     finish(finalUsage) {
+      // 已失败的流不再补收尾事件(CLI 侧据 message_stop 判定"正常完成")。
+      if (failed) return [];
       const emittedFrom = events.length;
       if (!emittedStart) {
         ensureStart(undefined, undefined);
@@ -538,8 +557,17 @@ export interface TranslationProxy {
   readonly url: string;
   readonly port: number;
   setUpstream(config: TranslationUpstreamConfig): void;
+  /** 当前正在转发的请求数（用于运行时安全淘汰未引用代理，避免打断在途请求） */
+  inFlightCount(): number;
+  /** 最近一次入站请求/响应活动时间戳 */
+  lastActivityAt(): number;
   close(): Promise<void>;
 }
+
+const MAX_PROXY_REQUEST_BYTES = 32 * 1024 * 1024;
+const UPSTREAM_REQUEST_TIMEOUT_MS = 120_000;
+const CONTEXT_LIMIT_HINT_PATTERN =
+  /(?:input\s*\(\d+\s*tokens?\)\s*is\s*longer\s*than\s*the\s*model['’]?s\s*context\s*length\s*\((\d+)\s*tokens?\)|maximum\s*context\s*length\s*is\s*(\d+)\s*tokens)/i;
 
 interface UpstreamState {
   config: TranslationUpstreamConfig;
@@ -585,13 +613,61 @@ export function candidateOpenAiUrls(baseUrl: string, isResponses: boolean): stri
 export function createTranslationProxy(log: (message: string) => void): Promise<TranslationProxy> {
   const state: UpstreamState = { config: { apiType: "openai-chat-completions", baseUrl: "" } };
   const resolvedUrlCache = new Map<string, string>();
+  let inFlight = 0;
+  let lastActive = Date.now();
   const server = http.createServer((req, res) => {
+    inFlight += 1;
+    lastActive = Date.now();
+    let settledFlight = false;
+    const settleFlight = () => {
+      if (settledFlight) return;
+      settledFlight = true;
+      inFlight = Math.max(0, inFlight - 1);
+      lastActive = Date.now();
+    };
+    res.once("close", settleFlight);
+    res.once("finish", settleFlight);
+
+    const hostHeader = req.headers.host;
+    if (hostHeader !== undefined && !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(hostHeader)) {
+      settleFlight();
+      if (!res.headersSent && !res.destroyed) res.writeHead(403, { "content-type": "application/json" });
+      if (!res.writableEnded && !res.destroyed) res.end(JSON.stringify({ type: "error", error: { type: "permission_error", message: "Invalid Host header" } }));
+      req.destroy();
+      return;
+    }
     const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let payloadTooLarge = false;
     req.on("error", (error) => {
+      settleFlight();
       log(`翻译代理入站请求错误: ${String(error)}`);
+      if (!res.writableEnded && !res.destroyed) res.destroy();
     });
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("data", (chunk: Buffer) => {
+      if (payloadTooLarge) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_PROXY_REQUEST_BYTES) {
+        payloadTooLarge = true;
+        chunks.length = 0;
+        if (!res.headersSent && !res.destroyed) {
+          res.writeHead(413, { "content-type": "application/json" });
+        }
+        if (!res.writableEnded && !res.destroyed) {
+          res.end(
+            JSON.stringify({
+              type: "error",
+              error: { type: "invalid_request_error", message: "Request body exceeds translation proxy limit" },
+            }),
+          );
+        }
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on("end", async () => {
+      if (payloadTooLarge) return;
       const raw = Buffer.concat(chunks).toString("utf8");
       const url = req.url ?? "";
       try {
@@ -652,6 +728,8 @@ export function createTranslationProxy(log: (message: string) => void): Promise<
         setUpstream(config: TranslationUpstreamConfig) {
           state.config = config;
         },
+        inFlightCount: () => inFlight,
+        lastActivityAt: () => lastActive,
         close: () =>
           new Promise<void>((resolveClose) => {
             server.close(() => resolveClose());
@@ -743,7 +821,20 @@ async function handleMessagesRequest(
         if (status >= 400) {
           // 上游错误 → Anthropic error 信封
           const errorChunks: Buffer[] = [];
-          upstreamRes.on("data", (chunk: Buffer) => errorChunks.push(chunk));
+          let errorBytes = 0;
+          let errorOversized = false;
+          upstreamRes.on("data", (chunk: Buffer) => {
+            if (errorOversized) return;
+            errorBytes += chunk.length;
+            if (errorBytes > 16 * 1024 * 1024) {
+              errorOversized = true;
+              errorChunks.length = 0;
+              upstreamRes.destroy();
+              sendErrorJson(502, "Upstream error response exceeded limit");
+              return;
+            }
+            errorChunks.push(chunk);
+          });
           upstreamRes.on("error", (error) => {
             log(`上游错误响应读取失败: ${String(error)}`);
             sendErrorJson(502, `Upstream error response failed: ${String(error)}`);
@@ -758,6 +849,11 @@ async function handleMessagesRequest(
             } catch {
               // 保留原文
             }
+            const ctxMatch = CONTEXT_LIMIT_HINT_PATTERN.exec(message);
+            if (ctxMatch) {
+              const limit = ctxMatch[1] ?? ctxMatch[2];
+              log(`上游拒绝超长上下文(真实上限约 ${limit} tokens): 若自定义模型配置了更大的 contextWindow，请调低至 <= ${limit} 并留足输出余量`);
+            }
             sendErrorJson(status, message);
           });
           return;
@@ -765,7 +861,20 @@ async function handleMessagesRequest(
         resolvedUrlCache.set(cacheKey, target);
         if (!stream) {
           const responseChunks: Buffer[] = [];
-          upstreamRes.on("data", (chunk: Buffer) => responseChunks.push(chunk));
+          let responseBytes = 0;
+          let responseOversized = false;
+          upstreamRes.on("data", (chunk: Buffer) => {
+            if (responseOversized) return;
+            responseBytes += chunk.length;
+            if (responseBytes > 64 * 1024 * 1024) {
+              responseOversized = true;
+              responseChunks.length = 0;
+              upstreamRes.destroy();
+              sendErrorJson(502, "Upstream response exceeded 64 MiB limit");
+              return;
+            }
+            responseChunks.push(chunk);
+          });
           upstreamRes.on("error", (error) => {
             log(`上游非流式响应读取失败: ${String(error)}`);
             sendErrorJson(502, `Upstream response failed: ${String(error)}`);
@@ -799,8 +908,13 @@ async function handleMessagesRequest(
         const translator = isResponses
           ? createResponsesStreamTranslator("")
           : createChatCompletionsStreamTranslator("");
+        // 是否见过真正的 SSE data: 行。上游忽略 stream:true 直接回一段 JSON 时,
+        // 下面所有行都因无 data: 前缀被丢弃,而 finish() 仍会补出 message_start+delta+stop
+        // —— CLI 据此认为"本轮正常完成但内容为空",用户只看到空白回复且无任何错误信号。
+        let sawSseData = false;
         const processSseLine = (line: string) => {
           if (!line.startsWith("data:")) return;
+          sawSseData = true;
           const payload = line.slice(5).trim();
           if (!payload || payload === "[DONE]") return;
           try {
@@ -815,6 +929,12 @@ async function handleMessagesRequest(
         upstreamRes.on("data", (fragment: string) => {
           if (res.destroyed || res.writableEnded) return;
           buffer += fragment;
+          if (buffer.length > 16 * 1024 * 1024) {
+            buffer = "";
+            upstreamRes.destroy();
+            res.end();
+            return;
+          }
           let index = buffer.indexOf("\n");
           while (index >= 0) {
             const line = buffer.slice(0, index).trimEnd();
@@ -829,17 +949,52 @@ async function handleMessagesRequest(
               processSseLine(buffer.trimEnd());
               buffer = "";
             }
+            // 有响应体却一行 SSE 都没有 → 上游没按流式返回。此时若照常 finish(),
+            // CLI 会收到一条格式完好但空内容的"正常完成"消息(空白回复、零错误信号)。
+            // 改为发 Anthropic error 事件让 CLI 侧显式报错。
+            if (!sawSseData) {
+              log("上游未按 SSE 流式返回(忽略 stream 请求),回 error 事件");
+              writeSse(res, {
+                event: "error",
+                data: {
+                  type: "error",
+                  error: {
+                    type: "api_error",
+                    message: "Upstream did not return a Server-Sent Events stream (streaming was requested but the response was not SSE).",
+                  },
+                },
+              });
+              res.end();
+              return;
+            }
             for (const event of translator.finish()) writeSse(res, event);
             res.end();
           }
         });
         upstreamRes.on("error", (error) => {
           log(`上游流错误: ${String(error)}`);
-          if (!res.destroyed && !res.writableEnded) res.end();
+          // Anthropic SSE 要求以 message_stop(或 error 事件)收尾。只 res.end() 会让
+          // CLI 侧解析器收到截断的流 —— 挂起或报不可辨识的错。这里补发 error 事件。
+          if (!res.destroyed && !res.writableEnded) {
+            writeSse(res, {
+              event: "error",
+              data: {
+                type: "error",
+                error: { type: "api_error", message: `Upstream stream failed: ${String(error)}` },
+              },
+            });
+            res.end();
+          }
         });
       },
     );
     activeUpstreamReq = upstreamReq;
+    upstreamReq.setTimeout(UPSTREAM_REQUEST_TIMEOUT_MS, () => {
+      if (!upstreamReq.destroyed) {
+        log(`上游请求超时(${UPSTREAM_REQUEST_TIMEOUT_MS}ms): ${target}`);
+        upstreamReq.destroy(new Error(`Upstream request timed out after ${UPSTREAM_REQUEST_TIMEOUT_MS}ms`));
+      }
+    });
     upstreamReq.on("error", (error) => {
       log(`上游请求失败: ${String(error)}`);
       sendErrorJson(502, `Upstream request failed: ${String(error)}`);

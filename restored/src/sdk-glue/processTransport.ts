@@ -39,6 +39,7 @@ import { StringDecoder } from "string_decoder";
 import * as crypto from "crypto";
 import { TelemetrySafeError } from "../core/telemetrySafeError";
 import { normalizeUtf16, truncateTailUtf16 } from "../core/stringSanitize";
+import { redactSecrets } from "../redaction/redactionEngine";
 import { SdkAbortError, enrichError, errorToString, safeParse, safeStringify } from "./queryControlChannel";
 
 // ---------------------------------------------------------------------------
@@ -370,7 +371,9 @@ export function defaultDebugFilePath(): string | null {
 /** `Qs`：SDK 调试日志（未启用 → 空转；带可选 fs append 通道句柄则走通道） */
 export function sdkDebugLog(message: string, channelHandle?: { append: (channel: unknown, lines: unknown[]) => Promise<void> } | undefined): void {
   if (sdkDebugState.debugFilePath === null) return;
-  const line = `${new Date().toISOString()} ${message}\n`;
+  // spawn 命令行会把 --settings 的整段 JSON(含供应商 ANTHROPIC_AUTH_TOKEN)写进日志,
+  // 落盘前必须过脱敏——否则第三方供应商的 key 以明文留在磁盘调试日志里。
+  const line = `${new Date().toISOString()} ${redactSecrets(message)}\n`;
   void initSdkDebugFile().then(() => {
     if (channelHandle !== undefined) {
       const channel = sdkDebugState.logStem === null ? null : { namespace: "log", sessionId: sdkDebugState.logStem, channel: "debug" };
